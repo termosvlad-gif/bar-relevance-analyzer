@@ -4,7 +4,7 @@ Windows is a backup only. No Timeweb, browser server, Firecrawl, or automatic Wo
 
 ## Preparation
 
-Use the Linux workspace with Node 22.23.5. The approved v3 dependency candidate is the exact package.json and package-lock.json in artifact BAR-dependency-candidate, GitHub Actions run 47342054425. Verify the SHA-256 values in .github/workflows/bar-codex-linux.yml before applying them locally. The existing source branch lock is not the audited candidate lock. The artifact expires; permanent promotion of the verified lock is a separate release prerequisite. Run npm ci, npm run build, and the new fixture test. Do not call real search from CI.
+Use the Linux workspace with Node 22.23.5. The exact audited v3 package.json and package-lock.json are now pinned in this branch (commit 6664007). The SHA-256 values are verified by .github/workflows/bar-codex-linux.yml. No temporary artifact is required. Run npm ci, npm run typecheck, npm run lint, npm run build, and the new fixture test. Do not call real search from CI.
 
 ## First analysis
 
@@ -33,4 +33,4 @@ Use the actual competitor HTML for commercial review and the saved baseline for 
 
 ## Gates
 
-Synthetic integration tests are not evidence of live XMLRiver, actual Codex authentication or production-page readiness. A successful real end-to-end run and permanent audited lock are required before final release.
+Synthetic integration tests are not evidence of live XMLRiver, actual Codex authentication or production-page readiness. The audited lock is pinned; a successful real end-to-end run and final regression checks are still required before release.
