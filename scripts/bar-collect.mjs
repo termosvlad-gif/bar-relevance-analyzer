@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { callWorker } from "./bar-worker.mjs";
 import { isIP } from "node:net";
 import { stopTermPresetFor } from "../lib/default-stop-terms.ts";
 import { exportOffline } from "./bar-offline.mjs";
@@ -74,13 +75,7 @@ export async function collectSavedSearch(search, config, fetchImpl = globalThis.
     return fetchImpl(resource, { ...options, redirect: "manual" });
   };
   try {
-    const worker = (await import("../dist/server/index.js")).default;
-    const response = await worker.fetch(new Request("http://localhost/api/analyze-run", {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload),
-    }), { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } }, {
-      waitUntil() {}, passThroughOnException() {},
-    });
-    const result = await response.json();
+    const { response, result } = await callWorker("/api/analyze-run", payload, () => directAttempts + blockedAttempts);
     if (!response.ok) throw new Error("Collection failed; saved search remains available");
     const complete = result.meta.competitorsAnalyzed === payload.competitors.length &&
       !result.snapshot.competitors.some(row => row.truncated) && !result.snapshot.own.truncated;

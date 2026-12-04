@@ -1,6 +1,7 @@
 import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { callWorker } from "./bar-worker.mjs";
 import { ZONES, countUp, ngramKeyMark, termsForZone, ngramsForZone, buildPageBrief } from "../lib/report-view.ts";
 import { renderReportHtml } from "./bar-report-html.mjs";
 import { reportCsv, TERM_CSV_COLUMNS, NGRAM_CSV_COLUMNS } from "../lib/report-csv.ts";
@@ -14,13 +15,7 @@ export async function analyzeOffline(payload) {
   let blocked = 0;
   globalThis.fetch = async () => { blocked++; throw new Error("Network disabled during offline analysis"); };
   try {
-    const worker = (await import("../dist/server/index.js")).default;
-    const response = await worker.fetch(new Request("http://localhost/api/analyze-run", {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload),
-    }), { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } }, {
-      waitUntil() {}, passThroughOnException() {},
-    });
-    const result = await response.json();
+    const { response, result } = await callWorker("/api/analyze-run", payload, () => blocked);
     if (blocked) throw new Error("Offline analysis attempted a network request");
     if (!response.ok) throw new Error(result.error || "Analysis failed");
     return result;

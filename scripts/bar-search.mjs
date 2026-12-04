@@ -1,5 +1,6 @@
 import { open, readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
+import { callWorker } from "./bar-worker.mjs";
 
 function searchInput(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Expected search JSON");
@@ -28,13 +29,7 @@ export async function searchWithBudget(input, maxRequests, fetchImpl = globalThi
     return fetchImpl(resource, { ...options, redirect: "manual" });
   };
   try {
-    const worker = (await import("../dist/server/index.js")).default;
-    const response = await worker.fetch(new Request("http://localhost/api/search-competitors", {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload),
-    }), { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } }, {
-      waitUntil() {}, passThroughOnException() {},
-    });
-    const result = await response.json();
+    const { response, result } = await callWorker("/api/search-competitors", payload, () => attempts);
     return {
       format: "bar-search-v1", authorizedRequests: maxRequests, actualAttempts: attempts,
       httpStatus: response.status, complete: response.ok && !result.partial,
