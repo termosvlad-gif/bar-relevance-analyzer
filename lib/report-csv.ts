@@ -6,7 +6,11 @@ export function reportCsv(columns: readonly string[], rows: ReadonlyArray<Record
   const escape = (value: unknown) => {
     let text = String(value ?? "");
     // Quoting alone does not stop formula evaluation in spreadsheet software.
-    if (spreadsheetSafe && typeof value === "string" && /^(?:[\s\u0000-\u001f]*[=+\-@]|\t|\r|\n)/u.test(text)) text = "'" + text;
+    if (spreadsheetSafe && typeof value === "string") {
+      let offset = 0;
+      while (offset < text.length && (text.charCodeAt(offset) <= 31 || /\s/u.test(text[offset]))) offset++;
+      if (/[=+\-@＝＋－＠]/u.test(text[offset] ?? "") || /^[\t\r\n]/u.test(text)) text = "'" + text;
+    }
     return '"' + text.replaceAll('"', '""') + '"';
   };
   return "\ufeff" + [columns.map(escape).join(";"), ...rows.map(row => columns.map(key => escape(row[key])).join(";"))].join("\r\n");

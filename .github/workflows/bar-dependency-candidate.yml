@@ -1,0 +1,171 @@
+name: BAR Headless dependency repair candidate
+on:
+  push:
+    branches: [bar-seo-headless-newpage]
+    paths:
+      - '.github/workflows/bar-dependency-candidate.yml'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'lib/report-csv.ts'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: bar-dependency-candidate-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  candidate:
+    if: github.ref == 'refs/heads/bar-seo-headless-newpage'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build reference with original lock
+        run: |
+          npm ci
+          npm run build
+          node --experimental-strip-types scripts/bar-offline-smoke.mjs parity-demo
+          node --experimental-strip-types scripts/bar-offline.mjs parity-demo/after/snapshot.json parity-reference
+      - name: Resolve compatible dependency candidate (no force)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir dependency-candidate
+          node --version > dependency-candidate/node-version.txt
+          npm --version > dependency-candidate/npm-version.txt
+          # Align all React packages, rather than updating RSC alone.
+          npm view react@19.3.1 version
+          npm view react-dom@19.3.1 version
+          npm view react-server-dom-webpack@19.3.1 version
+          npm install --package-lock-only --ignore-scripts --save-exact react@19.3.1 react-dom@19.3.1
+          npm install --package-lock-only --ignore-scripts --save-dev --save-exact react-server-dom-webpack@19.3.1 vite@8.4.1 '@cloudflare/vite-plugin@^1.54.0' 'wrangler@^4.126.0'
+          # Resolve compatible transitive fixes, never allow a force downgrade.
+          npm audit fix --package-lock-only --ignore-scripts > dependency-candidate/audit-fix.txt 2>&1 || true
+          cp package.json package-lock.json dependency-candidate/
+          git diff -- package.json package-lock.json > dependency-candidate/dependency.patch
+          npm audit --json > dependency-candidate/all.json || true
+          npm audit --omit=dev --json > dependency-candidate/runtime.json || true
+          node scripts/bar-release-audit.mjs dependency-candidate/all.json dependency-candidate/runtime.json dependency-candidate/summary.json
+      - name: Install and test candidate
+        run: |
+          npm ci
+          npm run check
+          node --experimental-strip-types scripts/bar-offline.mjs parity-demo/after/snapshot.json parity-updated
+          node scripts/bar-dependency-parity.mjs parity-reference/report.json parity-updated/report.json
+          node --experimental-strip-types scripts/bar-offline-smoke.mjs candidate-smoke
+      - name: Dependency release gate
+        run: node -e "if(!require('./dependency-candidate/summary.json').releaseEligible)process.exit(1)"
+      - name: Upload candidate evidence even if gate fails
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: BAR-dependency-candidate
+          path: dependency-candidate/
+          retention-days: 14
+          if-no-files-found: warn
+  windows:
+    needs: candidate
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: BAR-dependency-candidate
+          path: candidate-input
+      - name: Apply the tested candidate lock
+        shell: pwsh
+        run: |
+          Copy-Item candidate-input/package.json package.json -Force
+          Copy-Item candidate-input/package-lock.json package-lock.json -Force
+          $version = (Get-Content candidate-input/node-version.txt -Raw).Trim().TrimStart('v')
+          if ($version -notmatch '^22\.\d+\.\d+$') { throw 'invalid tested Node version' }
+          "NODE_VERSION=$version" >> $env:GITHUB_ENV
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: Install and test Windows candidate
+        shell: pwsh
+        run: |
+          npm.cmd ci
+          if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
+          npm.cmd run build
+          if ($LASTEXITCODE -ne 0) { throw 'build failed' }
+          npm.cmd test
+          if ($LASTEXITCODE -ne 0) { throw 'tests failed' }
+      - name: Build portable candidate and source backup
+        shell: pwsh
+        run: |
+          $root = $env:RUNNER_TEMP
+          $stage = Join-Path $root 'BAR-candidate-stage'
+          $source = Join-Path $root 'BAR-Headless-source-candidate.zip'
+          $base = Join-Path $root 'BAR-base-source.zip'
+          git archive --format=zip --output=$base HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'git archive failed' }
+          Expand-Archive -LiteralPath $base -DestinationPath $stage
+          Copy-Item package.json (Join-Path $stage 'package.json') -Force
+          Copy-Item package-lock.json (Join-Path $stage 'package-lock.json') -Force
+          Copy-Item candidate-input/summary.json (Join-Path $stage 'dependency-audit.json')
+          tar.exe -a -cf $source -C $stage .
+          if ($LASTEXITCODE -ne 0) { throw 'source backup failed' }
+          foreach ($folder in @('dist','node_modules')) {
+            robocopy (Join-Path $pwd $folder) (Join-Path $stage $folder) /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP
+            if ($LASTEXITCODE -ge 8) { throw "Copy failed: $folder" }
+          }
+          $runtime = Join-Path $stage 'runtime'
+          New-Item -ItemType Directory -Path $runtime | Out-Null
+          $node = (Get-Command node.exe).Source
+          Copy-Item -LiteralPath $node -Destination (Join-Path $runtime 'node.exe')
+          Copy-Item -LiteralPath (Join-Path (Split-Path $node) 'LICENSE') -Destination (Join-Path $runtime 'LICENSE')
+          $zip = Join-Path $root 'BAR-Headless-Windows-x64-candidate.zip'
+          tar.exe -a -cf $zip -C $stage .
+          if ($LASTEXITCODE -ne 0) { throw 'portable archive failed' }
+      - name: Verify unpacked archive, launcher and PDF
+        shell: pwsh
+        run: |
+          $root = $env:RUNNER_TEMP
+          $unpacked = Join-Path $root 'BAR unpacked candidate'
+          New-Item -ItemType Directory -Path $unpacked | Out-Null
+          tar.exe -xf (Join-Path $root 'BAR-Headless-Windows-x64-candidate.zip') -C $unpacked
+          if ($LASTEXITCODE -ne 0) { throw 'unpack failed' }
+          Push-Location $unpacked
+          try {
+            $demo = Join-Path $root 'BAR synthetic reports'
+            & '.\runtime\node.exe' --experimental-strip-types scripts/bar-offline-smoke.mjs $demo
+            if ($LASTEXITCODE -ne 0) { throw 'portable smoke failed' }
+            & '.\START-BAR.bat' (Join-Path $demo 'after\snapshot.json')
+            if ($LASTEXITCODE -ne 0) { throw 'launcher failed' }
+            $generated = @(Get-ChildItem reports -Directory)
+            if ($generated.Count -ne 1) { throw 'expected one local report' }
+            foreach ($name in @('summary.json','snapshot.json','report.json','terms.csv','ngrams.csv','bar-brief.md','report.html')) {
+              if (!(Test-Path (Join-Path $generated[0].FullName $name))) { throw "Missing: $name" }
+            }
+            & '.\runtime\node.exe' scripts/bar-dependency-parity.mjs (Join-Path $demo 'after\report.json') (Join-Path $generated[0].FullName 'report.json')
+            if ($LASTEXITCODE -ne 0) { throw 'portable parity failed' }
+            $edge = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'
+            if (!(Test-Path $edge)) { throw 'Edge not available on runner' }
+            & '.\runtime\node.exe' --experimental-strip-types scripts/bar-pdf.mjs (Join-Path $generated[0].FullName 'report.json') (Join-Path $root 'BAR-test.pdf') $edge
+            if ($LASTEXITCODE -ne 0) { throw 'Windows PDF failed' }
+          } finally { Pop-Location }
+          Get-FileHash (Join-Path $root 'BAR-Headless-Windows-x64-candidate.zip'), (Join-Path $root 'BAR-Headless-source-candidate.zip') -Algorithm SHA256 | Format-List | Out-File (Join-Path $root 'BAR-SHA256.txt') -Encoding utf8
+      - name: Upload verified candidate (not production release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: BAR-Headless-Windows-candidate
+          path: |
+            ${{ runner.temp }}/BAR-Headless-source-candidate.zip
+            ${{ runner.temp }}/BAR-Headless-Windows-x64-candidate.zip
+            ${{ runner.temp }}/BAR-SHA256.txt
+          retention-days: 14
