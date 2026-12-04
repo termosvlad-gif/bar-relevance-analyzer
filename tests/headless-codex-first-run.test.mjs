@@ -80,3 +80,29 @@ test("Local full HTML import preserves all zones and clearly marks manual select
   await writeFile(join(parent,"own.html"),"<p>fragment only</p>".repeat(10));
   await assert.rejects(importHtmlCorpus(manifest,join(parent,"bad")),/Full UTF-8 HTML/);
 });
+
+test("Conflict-adjusted compliance preserves original denominator and rejects changed ranges or invalid certificates",async()=>{
+  const {feasibilityGate}=await import("../scripts/bar-feasibility-gate.mjs");
+  const {createHash}=await import("node:crypto");
+  const row=(zone,kind,key,min,max,current)=>({id:JSON.stringify([zone,kind,key]),zone,kind,key,initial:0,min,max,target:min,current,fulfilled:current>=min&&current<=max,excludedReason:null});
+  const cap=row("all","lemma","оплата",0,1,2);
+  const text=row("text","lemma","оплата",1,1,1);
+  const heading=row("headings","lemma","оплата",1,1,1);
+  const before={format:"bar-site-verification-v1",snapshotId:"fixed",baselineSha256:"baseline",corpusSha256:"corpus",draftSha256:"draft",
+    compliance:{rows:[cap,text,heading],applicable:3,fulfilled:2,unknown:0,percent:66.67},
+    metrics:{keyTfidfScore:{after:100},weightedCoverage:{after:100},weightedDensity:{after:90.7}},regressions:[],newRecommendations:[],completeCorpus:true};
+  const bytes=Buffer.from(JSON.stringify(before));
+  const plan={format:"bar-feasibility-plan-v1",targetPercent:98,snapshotId:"fixed",baselineSha256:"baseline",corpusSha256:"corpus",referenceDraftSha256:"draft",
+    referenceVerificationSha256:createHash("sha256").update(bytes).digest("hex"),originalApplicable:3,originalExcluded:0,
+    exceptions:[{id:cap.id,category:"numeric_conflict",reason:"1+1 > 1"}],
+    numericCertificates:[{type:"TERM_VIA_DISJOINT_ZONES",ids:[cap.id,text.id,heading.id],exceptionId:cap.id}]};
+  const result=feasibilityGate(bytes,before,plan);
+  assert.equal(result.original.percent,66.67);
+  assert.equal(result.adjusted.percent,100);
+  assert.equal(result.adjusted.needed,2);
+  assert.equal(result.publicationAuthorized,false);
+  const changed=structuredClone(before);changed.compliance.rows[0].max=2;changed.compliance.rows[0].fulfilled=true;
+  assert.throws(()=>feasibilityGate(bytes,changed,plan),/Fixed requirements/);
+  const invalid=structuredClone(plan);invalid.numericCertificates[0].ids=[cap.id,text.id,text.id];
+  assert.throws(()=>feasibilityGate(bytes,before,invalid),/disjoint/);
+});
