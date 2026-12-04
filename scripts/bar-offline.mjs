@@ -8,6 +8,8 @@ import { reportCsv, TERM_CSV_COLUMNS, NGRAM_CSV_COLUMNS } from "../lib/report-cs
 
 export async function analyzeOffline(payload) {
   if (!payload || typeof payload !== "object") throw new Error("Expected JSON object");
+  if (payload.snapshot?.own?.wordCount === 0 && !payload.ownHtml) throw new Error("New page corpus requires the first full draft HTML");
+  if (payload.newPage === true) throw new Error("Create a new-page corpus with the collector");
   if (!payload.snapshot && (![payload.ownPage, ...(payload.competitors ?? [])].every(page => typeof page?.text === "string" && page.text.trim()) || !payload.competitors?.length)) {
     throw new Error("Offline mode requires a snapshot or supplied texts for all pages; URL fetching is not supported");
   }

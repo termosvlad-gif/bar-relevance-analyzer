@@ -47,6 +47,8 @@ export type AnalyzeRequest = {
   serpQuery?: string;
   language?: string;
   ownPage?: PageInput;
+  /** Explicit corpus-only initialization for an unpublished page. */
+  newPage?: boolean;
   competitors?: PageInput[];
   snapshot?: CorpusSnapshot;
   /** Full unpublished HTML; only accepted with a fixed corpus. */
@@ -789,7 +791,7 @@ function sentenceCount(text: string, language: string) {
   catch { return (text.match(/[.!?…]+(?=\s|$)/g) ?? []).length; }
 }
 
-function analyzePrepared(input: PreparedPage, language: string): DocumentAnalysis {
+function analyzePrepared(input: PreparedPage, language: string, allowEmpty = false): DocumentAnalysis {
   const zoneNgrams = Object.fromEntries(ANALYSIS_ZONES.map((zone) =>
     [zone, countNgramBlocks(input.zones[zone].blocks, language)])) as Record<AnalysisZone, ReturnType<typeof countNgramBlocks>>;
   const analyzedZones = Object.fromEntries(ANALYSIS_ZONES.map((zone) => {
@@ -810,7 +812,7 @@ function analyzePrepared(input: PreparedPage, language: string): DocumentAnalysi
   const allZone = analyzedZones.all;
   const tokens = tokenize(input.zones.all.blocks.join("\n"), language);
   const content = contentTokens(tokens);
-  if (content.length < 20) throw new Error("Недостаточно содержательных слов для анализа");
+  if (content.length < 20 && !allowEmpty) throw new Error("Недостаточно содержательных слов для анализа");
   const ngrams = zoneNgrams.all;
   return {
     name: input.name, url: input.url, position: input.position, title: input.title,
@@ -1732,7 +1734,8 @@ function filterCorpusAnomalies(documents: DocumentAnalysis[]) {
 }
 
 async function buildSnapshot(payload: AnalyzeRequest, serpQuery: string, dependencies: AnalyzeDependencies): Promise<CorpusSnapshot> {
-  const ownInput = payload.ownPage;
+  const newPage = payload.newPage === true;
+  const ownInput = newPage ? {} : payload.ownPage;
   const competitorInputs = Array.isArray(payload.competitors) ? payload.competitors : [];
   if (!ownInput) throw new Error("Добавьте свою страницу");
   if (!competitorInputs.length) throw new Error("Не найдено ни одного конкурента для анализа");
@@ -1743,8 +1746,14 @@ async function buildSnapshot(payload: AnalyzeRequest, serpQuery: string, depende
   // The client cannot accidentally disable a configured recovery path.
   const useFirecrawl = Boolean(firecrawlKey());
   const inputs = [ownInput, ...competitorInputs];
-  const settled = await settleWithConcurrency(inputs, PAGE_PREPARE_CONCURRENCY, (input, index) =>
-    prepareInput(input, index === 0 ? "Наша страница" : `Конкурент ${index}`, useFirecrawl));
+  const settled = await settleWithConcurrency(inputs, PAGE_PREPARE_CONCURRENCY, async (input, index): Promise<PreparedPage> => {
+    if (index === 0 && newPage) return {
+      name: "Новая страница (ещё не создана)", url: "", title: "", text: "", headings: 0,
+      truncated: false, htmlLanguage: "", source: "text", qualityScore: 0,
+      zones: plainTextZones(""),
+    };
+    return prepareInput(input, index === 0 ? "Наша страница" : `Конкурент ${index}`, useFirecrawl);
+  });
   const ownResult = settled[0];
   if (ownResult.status === "rejected") throw ownResult.reason;
   const ownPrepared = ownResult.value;
@@ -1794,7 +1803,7 @@ async function buildSnapshot(payload: AnalyzeRequest, serpQuery: string, depende
   const analyzedCompetitors = anomalyResult.documents;
   warnings.push(...anomalyResult.warnings);
   if (!analyzedCompetitors.length) throw new Error("Не удалось получить содержательный корпус конкурентов");
-  const own = analyzePrepared(ownPrepared, language);
+  const own = analyzePrepared(ownPrepared, language, newPage);
   return {
     version: SNAPSHOT_VERSION, id: snapshotId(), createdAt: new Date().toISOString(), language, serpQuery,
     search: payload.search ?? {}, competitors: analyzedCompetitors.map(serializeDocument), own: serializeDocument(own), warnings,
@@ -1804,6 +1813,9 @@ async function buildSnapshot(payload: AnalyzeRequest, serpQuery: string, depende
 function roundTo50(value: number) { return Math.max(50, Math.round(value / 50) * 50); }
 
 export async function analyzePayload(payload: AnalyzeRequest, dependencies: AnalyzeDependencies = {}) {
+  if (payload.newPage === true && (payload.snapshot || payload.ownPage || payload.ownHtml !== undefined)) {
+    throw new Error("Новая страница: создайте корпус без своей страницы, затем проверьте черновой HTML");
+  }
   if (payload.ownHtml !== undefined && (!payload.snapshot || typeof payload.ownHtml !== "string" || !payload.ownHtml.trim() || payload.ownHtml.length > MAX_REMOTE_LENGTH)) {
     throw new Error("Для замены HTML нужен snapshot v5 и непустой HTML до 2 000 000 символов");
   }

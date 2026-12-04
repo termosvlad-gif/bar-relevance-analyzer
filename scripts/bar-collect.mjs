@@ -5,6 +5,7 @@ import { callWorker } from "./bar-worker.mjs";
 import { isIP } from "node:net";
 import { stopTermPresetFor } from "../lib/default-stop-terms.ts";
 import { exportOffline } from "./bar-offline.mjs";
+import { exportNewCorpus } from "./bar-new-corpus.mjs";
 
 function allowedPage(raw) {
   const url = new URL(raw);
@@ -29,12 +30,14 @@ function prepare(search, config) {
   if (typeof search.input.query !== "string" || !["google","yandex"].includes(search.input.engine)) throw new Error("Invalid search metadata");
   const language = config.language ?? search.input.language ?? "ru";
   if (typeof language !== "string") throw new Error("Invalid language");
-  const own = config.ownPage;
+  const newPage = config.mode === "new-page";
+  if (newPage && config.ownPage !== undefined) throw new Error("New page mode does not accept an existing own page");
+  const own = newPage ? {text: "", url: ""} : config.ownPage;
   if (!own || typeof own !== "object" || (typeof own.text !== "string" && typeof own.url !== "string")) throw new Error("Supply own URL or own text");
   const ownPage = { name: typeof own.name === "string" ? own.name : "Наша страница" };
   if (typeof own.text === "string" && own.text.trim()) ownPage.text = own.text;
   if (typeof own.url === "string" && own.url.trim()) ownPage.url = allowedPage(own.url).href;
-  if (!ownPage.text && !ownPage.url) throw new Error("Supply own URL or own text");
+  if (!newPage && !ownPage.text && !ownPage.url) throw new Error("Supply own URL or own text");
   if (search.input.ownUrl && ownPage.url && allowedPage(search.input.ownUrl).hostname.replace(/^www\./u, "") !== allowedPage(ownPage.url).hostname.replace(/^www\./u, "")) throw new Error("Own page domain differs from the saved search");
   const seen = new Set();
   const competitors = search.competitors.map(row => {
@@ -51,15 +54,15 @@ function prepare(search, config) {
   for (const entries of [stopWords, stopPhrases]) {
     if (!(typeof entries === "string" || (Array.isArray(entries) && entries.every(x => typeof x === "string")))) throw new Error("Invalid stop terms");
   }
-  const payload = { queries: config.queries, serpQuery: search.input.query, language, ownPage, competitors,
+  const payload = { queries: config.queries, serpQuery: search.input.query, language, ...(newPage ? {newPage:true} : {ownPage}), competitors,
     stopWords, stopPhrases, search: { engine: search.input.engine, region: search.input.region, device: search.input.device, found: competitors.length } };
   return payload;
 }
 
 export async function collectSavedSearch(search, config, fetchImpl = globalThis.fetch) {
   const payload = prepare(search, config);
-  const origins = new Set([...payload.competitors, payload.ownPage].filter(row => row.url && !row.text).map(row => allowedPage(row.url).origin));
-  const budget = 4 * (payload.competitors.length + (payload.ownPage.text ? 0 : 1));
+  const origins = new Set([...payload.competitors, payload.ownPage].filter(row => row?.url && !row.text).map(row => allowedPage(row.url).origin));
+  const budget = 4 * (payload.competitors.length + (payload.newPage || payload.ownPage?.text ? 0 : 1));
   let directAttempts = 0, blockedAttempts = 0;
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (resource, options = {}) => {
@@ -94,7 +97,8 @@ async function main() {
   prepare(search, config);
   await mkdir(output); // New directory only: never overwrite existing reports.
   const { result, collection } = await collectSavedSearch(search, config);
-  await exportOffline(result, output);
+  if (config.mode === "new-page") await exportNewCorpus(result, output);
+  else await exportOffline(result, output);
   await writeFile(join(output, "collection.json"), JSON.stringify(collection, null, 2), "utf8");
   console.log("Collected " + collection.analyzed + "/" + collection.expected + "; direct requests: " + collection.directAttempts);
   if (!collection.complete) process.exitCode = 2;
