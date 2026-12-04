@@ -24,3 +24,6 @@
 ## Кандидат 47338595684
 
 Оригинальный CI 47338595587: 115 JS +7 Python, сетевой и CSV регрессии, PDF успешно. Обновлённый кандидат: 115 JS +7 Python и точное равенство summary/terms/ngrams/documents/methodology/snapshot на синтетических данных. Аудит 18 = 14 moderate +4 high, 0 critical; production-only 0. Windows пропущен из-за gate. Промежуточное число 27 не являлось итоговым аудитом. Оставшиеся high: ws, miniflare, wrangler, @cloudflare/vite-plugin; вложенные версии расходятся с root Wrangler. Подготовлен второй кандидат с точечными overrides и post-install audit. Без успешного результата не выпускать. Реальный Codex, проверка активного HTML и ZIP WP остаются вне подтверждённой готовности.
+
+## Кандидат v2 (47339373434)
+Linux: 122 теста, точная parity, 14 moderate / 0 high / 0 critical в lock и после установки. Production-only 0. Оставшиеся цепочки: typescript-eslint/minimatch (7 пакетов), vinext/@vercel/og/satori (3), drizzle-kit/@esbuild-kit/esm-loader/core-utils/esbuild (4). V3 — отдельная экспериментальная ветка, без принудительных downgrade и без отмены Windows v2. Полное устранение moderate ещё не подтверждено.

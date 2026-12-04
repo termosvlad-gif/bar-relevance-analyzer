@@ -1,7 +1,7 @@
-name: BAR Headless dependency repair candidate
+name: BAR Headless remaining moderate dependency candidate
 on:
   push:
-    branches: [bar-seo-headless-newpage]
+    branches: [bar-seo-headless-dependency-v3]
     paths:
       - '.github/workflows/bar-dependency-candidate.yml'
       - 'package.json'
@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   candidate:
-    if: github.ref == 'refs/heads/bar-seo-headless-newpage'
+    if: github.ref == 'refs/heads/bar-seo-headless-dependency-v3'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -24,7 +24,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '22.x'
+          node-version: '22.23.5'
           cache: npm
       - uses: actions/setup-python@v5
         with:
@@ -54,6 +54,14 @@ jobs:
           npm view miniflare@5.20261201.0-beta version
           npm pkg set 'overrides.ws=8.23.1' 'overrides.miniflare=5.20261201.0-beta' 'overrides.wrangler=$wrangler'
           npm install --package-lock-only --ignore-scripts
+          # Separate experiment for remaining moderate advisories; preserve v2 build.
+          npm view typescript-eslint@8.74.0 version
+          npm view vinext@1.4.7 version
+          npm install --package-lock-only --ignore-scripts --save-dev --save-exact typescript-eslint@8.74.0 vinext@1.4.7
+          # Only the deprecated esbuild-kit loader's vulnerable 0.18.x child.
+          # 0.25.12 is already used by the same Drizzle Kit tree in v2.
+          npm pkg set 'overrides.@esbuild-kit/core-utils.esbuild=0.25.12'
+          npm install --package-lock-only --ignore-scripts
           # Resolve compatible transitive fixes, never allow a force downgrade.
           npm audit fix --package-lock-only --ignore-scripts > dependency-candidate/audit-fix.txt 2>&1 || true
           cp package.json package-lock.json dependency-candidate/
@@ -72,11 +80,12 @@ jobs:
           npm audit --omit=dev --json > dependency-candidate/installed-runtime.json || true
           node scripts/bar-release-audit.mjs dependency-candidate/installed-all.json dependency-candidate/installed-runtime.json dependency-candidate/installed-summary.json
           npm run check
+          npm exec --offline -- drizzle-kit --version
           node --experimental-strip-types scripts/bar-offline.mjs parity-demo/after/snapshot.json parity-updated
           node scripts/bar-dependency-parity.mjs parity-reference/report.json parity-updated/report.json
           node --experimental-strip-types scripts/bar-offline-smoke.mjs candidate-smoke
       - name: Dependency release gate
-        run: node -e "for(const p of ['summary','installed-summary'])if(!require('./dependency-candidate/'+p+'.json').releaseEligible)process.exit(1)"
+        run: node -e "for(const p of ['summary','installed-summary']){const s=require('./dependency-candidate/'+p+'.json');if(!s.releaseEligible||s.all.totals.total!==0||s.runtime.totals.total!==0)process.exit(1)}"
       - name: Upload candidate evidence even if gate fails
         if: always()
         uses: actions/upload-artifact@v4
@@ -121,7 +130,7 @@ jobs:
           npm.cmd audit --omit=dev --json | Set-Content candidate-input/windows-runtime.json -Encoding utf8NoBOM
           node scripts/bar-release-audit.mjs candidate-input/windows-all.json candidate-input/windows-runtime.json candidate-input/windows-summary.json
           if ($LASTEXITCODE -ne 0) { throw 'Windows audit failed' }
-          node -e "if(!require('./candidate-input/windows-summary.json').releaseEligible)process.exit(1)"
+          node -e "const s=require('./candidate-input/windows-summary.json');if(!s.releaseEligible||s.all.totals.total!==0||s.runtime.totals.total!==0)process.exit(1)"
           if ($LASTEXITCODE -ne 0) { throw 'Windows dependency gate failed' }
           npm.cmd run build
           if ($LASTEXITCODE -ne 0) { throw 'build failed' }
