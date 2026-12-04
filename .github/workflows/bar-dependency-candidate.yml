@@ -63,11 +63,14 @@ jobs:
           npm install --package-lock-only --ignore-scripts --save-dev --save-exact typescript-eslint@8.74.0 vinext@1.0.0-beta.8 @vitejs/plugin-rsc@0.5.34
           # Patch the SVG escaping and ZIP64 issues only in the OG dependency
           # subtree. These overrides are experimental and require full tests.
-          npm pkg set 'overrides.@vercel/og.satori=0.33.5' 'overrides.satori.fflate=0.7.5'
+          npm pkg set 'overrides.satori=0.33.5' 'overrides.fflate=0.7.5'
           # Only the deprecated esbuild-kit loader's vulnerable 0.18.x child.
           # 0.25.12 is already used by the same Drizzle Kit tree in v2.
           npm pkg set 'overrides.@esbuild-kit/core-utils.esbuild=0.25.12'
           npm install --package-lock-only --ignore-scripts
+          # Force resolution of existing lock entries under the new override,
+          # not a force install or peer-dependency bypass.
+          npm update fflate --package-lock-only --ignore-scripts
           # Resolve compatible transitive fixes, never allow a force downgrade.
           npm audit fix --package-lock-only --ignore-scripts > dependency-candidate/audit-fix.txt 2>&1 || true
           cp package.json package-lock.json dependency-candidate/
