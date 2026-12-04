@@ -74,3 +74,5 @@ dev-error.log
 # Private local SEO handoff sessions (choose a directory outside the repository)
 /private-session*/
 /bar-sessions/
+
+/private-job*/
