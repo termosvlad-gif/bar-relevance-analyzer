@@ -52,11 +52,11 @@ jobs:
         run: npm run python:check
 
       - name: Offline BAR synthetic smoke test
-        if: github.ref == 'refs/heads/bar-seo-headless'
+        if: github.ref == 'refs/heads/bar-seo-headless' || github.ref == 'refs/heads/bar-seo-headless-collector'
         run: node --experimental-strip-types scripts/bar-offline-smoke.mjs headless-demo
 
       - name: Upload synthetic reports
-        if: github.ref == 'refs/heads/bar-seo-headless'
+        if: github.ref == 'refs/heads/bar-seo-headless' || github.ref == 'refs/heads/bar-seo-headless-collector'
         uses: actions/upload-artifact@v4
         with:
           name: bar-headless-synthetic
