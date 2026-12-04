@@ -76,3 +76,5 @@ dev-error.log
 /bar-sessions/
 
 /private-job*/
+
+/private-classification*/
