@@ -248,3 +248,40 @@ test("an incompatible snapshot version is rejected", async () => {
   assert.ok(data.error.length > 10);
   assert.equal(data.snapshot, undefined);
 });
+
+
+test("draft HTML replaces only own document with all zones, without network", async () => {
+  const initial = await initialSpanishAnalysis();
+  const worker = await workerPromise;
+  const html = `<!doctype html><html lang="es"><head><title>Auditoría técnica SEO</title></head><body><h1>Curso SEO avanzado</h1><h2>Estrategia de contenidos</h2><p>Auditoría técnica SEO para empresas. Analizamos rastreo, indexación, arquitectura web, velocidad, enlaces internos, investigación de palabras clave, analítica web, contenidos y resultados. Los estudiantes preparan informes profesionales, revisan proyectos y practican ejercicios reales para mejorar páginas comerciales.</p><a href="https://never-fetch.invalid">Investigación de palabras clave</a><script>ignoredscriptword</script></body></html>`;
+  const originalFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  globalThis.fetch = async () => { fetchCalls += 1; throw new Error("unexpected network request"); };
+  let changed, repeated, invalid;
+  try {
+    const input = { queries: initial.meta.queries, snapshot: JSON.parse(JSON.stringify(initial.snapshot)), ownHtml: html };
+    changed = await postAnalysis(worker, input);
+    assert.equal(changed.response.status, 200, changed.data.error);
+    repeated = await postAnalysis(worker, { queries: initial.meta.queries, snapshot: changed.data.snapshot });
+    invalid = await postAnalysis(worker, { ...input, ownHtml: "<p>short</p>" });
+  } finally { globalThis.fetch = originalFetch; }
+  assert.equal(fetchCalls, 0);
+  assert.equal(changed.data.snapshot.id, initial.snapshot.id);
+  assert.deepEqual(changed.data.snapshot.competitors, initial.snapshot.competitors);
+  assert.equal(changed.data.snapshot.own.title, "Auditoría técnica SEO");
+  for (const zone of ["title", "h1", "headings", "text", "anchors"]) {
+    assert.ok(changed.data.snapshot.own.zones[zone].available);
+    assert.ok(changed.data.snapshot.own.zones[zone].wordCount > 0);
+  }
+  assert.notEqual(changed.data.summary.ownWords, initial.summary.ownWords);
+  assert.notDeepEqual(changed.data.snapshot.own, initial.snapshot.own);
+  assert.equal(repeated.response.status, 200, repeated.data.error);
+  assert.deepEqual(repeated.data.summary, changed.data.summary);
+  assert.equal(invalid.response.status, 400);
+});
+
+test("draft HTML requires a saved snapshot", async () => {
+  const worker = await workerPromise;
+  const result = await postAnalysis(worker, { queries: ["curso seo"], ownHtml: "<html><body>draft</body></html>" });
+  assert.equal(result.response.status, 400);
+});
