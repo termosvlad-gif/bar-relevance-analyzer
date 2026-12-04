@@ -28,7 +28,8 @@ export async function startFirstRun(root,raw,budget,deps){
   await chmod(root,0o700);
   await save(join(root,"input.json"),config);
   await save(join(root,"search-started.json"),{authorizedRequests:1});
-  const {queries,...searchInput}=config;
+  const searchInput={...config};
+  delete searchInput.queries;
   // Any timeout leaves the marker. Never retry the paid operation.
   const search=await deps.search(searchInput,1);
   await save(join(root,"search-result.json"),search);
