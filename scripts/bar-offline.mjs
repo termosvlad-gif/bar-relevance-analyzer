@@ -37,10 +37,10 @@ export async function exportOffline(result, directory) {
     const suffix = zone.key === "all" ? "" : "-" + zone.key;
     await save("terms" + suffix + ".csv", reportCsv(TERM_CSV_COLUMNS, termsForZone(result, zone.key).map(row => ({
       Лемма: row.term, Словоформы: row.forms.join(", "), Зона: zone.label, "Входит в ключ": row.keywordHit ? "Да" : "Нет", Документы: countUp(row.sites), "У нас": countUp(row.ownCount), Ориентир: countUp(row.medianCount), Q25: countUp(row.q25), Q75: countUp(row.q75), Важность: row.importance, Действие: row.status,
-    }))));
+    })), true));
     await save("ngrams" + suffix + ".csv", reportCsv(NGRAM_CSV_COLUMNS, ngramsForZone(result, zone.key).map(row => ({
       Фраза: row.phrase, Варианты: row.forms.join(", "), "Вложенные фразы": (row.nestedChildren ?? []).map(child => child.phrase).join(", "), Зона: zone.label, "Попадание в ключ": ngramKeyMark(row, result.meta.queries) || "—", Документы: countUp(row.sites), "У нас": countUp(row.ownCount), Ориентир: countUp(row.medianCount), Q25: countUp(row.q25), Q75: countUp(row.q75), Важность: row.importance, Действие: row.status,
-    }))));
+    })), true));
   }
 }
 

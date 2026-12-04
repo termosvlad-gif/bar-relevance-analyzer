@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import { callWorker } from "./bar-worker.mjs";
 import { createHtmlCapture,exportHtmlArchive } from "./bar-html-archive.mjs";
 import { isIP } from "node:net";
+import { directPublicFetch } from "./bar-public-http.mjs";
 import { stopTermPresetFor } from "../lib/default-stop-terms.ts";
 import { exportOffline } from "./bar-offline.mjs";
 import { exportNewCorpus } from "./bar-new-corpus.mjs";
@@ -62,7 +63,7 @@ function prepare(search, config) {
   return payload;
 }
 
-export async function collectSavedSearch(search, config, fetchImpl = globalThis.fetch) {
+export async function collectSavedSearch(search, config, fetchImpl = directPublicFetch) {
   const payload = prepare(search, config);
   const origins = new Set([...payload.competitors, payload.ownPage].filter(row => row?.url && !row.text).map(row => allowedPage(row.url).origin));
   const budget = 4 * (payload.competitors.length + (payload.newPage || payload.ownPage?.text ? 0 : 1));
