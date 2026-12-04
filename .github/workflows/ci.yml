@@ -55,6 +55,16 @@ jobs:
         if: github.ref == 'refs/heads/bar-seo-headless' || github.ref == 'refs/heads/bar-seo-headless-collector'
         run: node --experimental-strip-types scripts/bar-offline-smoke.mjs headless-demo
 
+      - name: Generate local synthetic PDF
+        if: github.ref == 'refs/heads/bar-seo-headless-collector'
+        run: |
+          node --experimental-strip-types scripts/bar-pdf.mjs headless-demo/after/report.json headless-demo/after/report.pdf "$(command -v google-chrome)"
+          pdftotext -layout headless-demo/after/report.pdf headless-demo/after/pdf-check.txt
+          grep -F 'TF-IDF' headless-demo/after/pdf-check.txt
+          grep -F 'Взвешенный охват' headless-demo/after/pdf-check.txt
+          grep -F 'N-граммы' headless-demo/after/pdf-check.txt
+          rm headless-demo/after/pdf-check.txt
+
       - name: Upload synthetic reports
         if: github.ref == 'refs/heads/bar-seo-headless' || github.ref == 'refs/heads/bar-seo-headless-collector'
         uses: actions/upload-artifact@v4

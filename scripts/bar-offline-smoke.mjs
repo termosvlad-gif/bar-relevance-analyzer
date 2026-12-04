@@ -21,4 +21,5 @@ assert.match(await readFile(join(directory, "after", "terms.csv"), "utf8"), /Л�
 assert.match(await readFile(join(directory, "after", "ngrams-title.csv"), "utf8"), /Фраза/);
 assert.match(await readFile(join(directory, "after", "bar-brief.md"), "utf8"), /ТЗ для страницы/);
 await assert.rejects(() => analyzeOffline({ queries: ["test"], ownPage: { url: "https://never-fetch.invalid" }, competitors: [{ url: "https://never-fetch.invalid" }] }), /Offline mode/);
+assert.match(await readFile(join(directory, "after", "report.html"), "utf8"), /БАР — автономный отчёт/);
 console.log("Offline smoke test passed; corpus preserved, reports restored, network disabled.");

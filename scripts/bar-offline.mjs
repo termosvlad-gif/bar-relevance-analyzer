@@ -2,6 +2,7 @@ import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ZONES, countUp, ngramKeyMark, termsForZone, ngramsForZone, buildPageBrief } from "../lib/report-view.ts";
+import { renderReportHtml } from "./bar-report-html.mjs";
 import { reportCsv, TERM_CSV_COLUMNS, NGRAM_CSV_COLUMNS } from "../lib/report-csv.ts";
 
 export async function analyzeOffline(payload) {
@@ -34,6 +35,7 @@ export async function exportOffline(result, directory) {
   await save("report.json", JSON.stringify(result));
   await save("summary.json", JSON.stringify({ snapshotId: result.meta.snapshotId, competitors: result.meta.competitorsAnalyzed, summary: result.summary }, null, 2));
   await save("bar-brief.md", buildPageBrief(result));
+  await save("report.html", renderReportHtml(result));
   for (const zone of ZONES) {
     const suffix = zone.key === "all" ? "" : "-" + zone.key;
     await save("terms" + suffix + ".csv", reportCsv(TERM_CSV_COLUMNS, termsForZone(result, zone.key).map(row => ({
