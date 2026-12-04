@@ -1,0 +1,24 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { analyzeOffline, exportOffline } from "./bar-offline.mjs";
+
+const directory = process.argv[2] || "headless-demo";
+const text = "Прокат автомобилей включает выбор машины, сравнение условий аренды, проверку документов, оформление договора, страховку, получение транспорта и возврат автомобиля. Клиент выбирает модель, даты поездки, место получения, доступные варианты оплаты и дополнительные услуги. Стоимость зависит от периода, категории автомобиля и условий договора.";
+const input = { queries: ["аренда автомобилей", "прокат машин"], language: "ru", ownPage: { name: "Тестовая страница", text: text + " Условия договора и документы." }, competitors: ["Первый", "Второй", "Третий"].map((name, index) => ({ name, position: index + 1, text: text + " " + ["Аренда автомобилей на сутки, неделю или месяц.", "Прокат машин для поездок и путешествий.", "Выбор автомобиля по условиям страховки и оплаты."][index] })) };
+const before = await analyzeOffline(input);
+assert.equal(before.meta.competitorsAnalyzed, 3);
+await exportOffline(before, join(directory, "before"));
+const archive = JSON.parse(await readFile(join(directory, "before", "snapshot.json"), "utf8"));
+const after = await analyzeOffline({ ...archive, ownHtml: "<html lang='ru'><head><title>Аренда автомобилей</title></head><body><h1>Прокат машин</h1><h2>Условия аренды</h2><p>" + text + " " + text + "</p><a href='https://never-fetch.invalid'>Выбрать автомобиль</a></body></html>" });
+assert.equal(after.snapshot.id, before.snapshot.id);
+assert.deepEqual(after.snapshot.competitors, before.snapshot.competitors);
+assert.notEqual(after.summary.ownWords, before.summary.ownWords);
+await exportOffline(after, join(directory, "after"));
+const restored = await analyzeOffline(JSON.parse(await readFile(join(directory, "after", "snapshot.json"), "utf8")));
+assert.deepEqual(restored.summary, after.summary);
+assert.match(await readFile(join(directory, "after", "terms.csv"), "utf8"), /Лемма/);
+assert.match(await readFile(join(directory, "after", "ngrams-title.csv"), "utf8"), /Фраза/);
+assert.match(await readFile(join(directory, "after", "bar-brief.md"), "utf8"), /ТЗ для страницы/);
+await assert.rejects(() => analyzeOffline({ queries: ["test"], ownPage: { url: "https://never-fetch.invalid" }, competitors: [{ url: "https://never-fetch.invalid" }] }), /Offline mode/);
+console.log("Offline smoke test passed; corpus preserved, reports restored, network disabled.");
