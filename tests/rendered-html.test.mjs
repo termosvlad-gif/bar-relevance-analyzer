@@ -34,13 +34,14 @@ test("does not publish the archived semantic-triplet API", async () => {
 });
 
 test("keeps large analytical tables paginated and presents the three public document metrics", async () => {
-  const [page, landing, core, css, layout, cloudLayout] = await Promise.all([
+  const [page, landing, core, css, layout, cloudLayout, reportView] = await Promise.all([
     readFile(new URL("../app/analyzer/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../lib/semantic-analysis.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/analyzer/analyzer.module.css", import.meta.url), "utf8"),
     readFile(new URL("../app/analyzer/layout.tsx", import.meta.url), "utf8"),
     readFile(new URL("../lib/cloud-layout.ts", import.meta.url), "utf8"),
+    readFile(new URL("../lib/report-view.ts", import.meta.url), "utf8"),
   ]);
   assert.match(page, /TERM_PAGE_SIZE = 20/);
   assert.match(page, /NGRAM_PAGE_SIZE = 15/);
@@ -102,7 +103,7 @@ test("keeps large analytical tables paginated and presents the three public docu
   assert.match(page, /N-граммы и связь с ключами/);
   assert.match(page, /Возможно ключ/);
   assert.match(page, /SortableHeader label="Попадание в ключ"/);
-  assert.match(page, /row\.keywordHit === true \|\| row\.keyMatch === "exact"/);
+  assert.match(reportView, /row\.keywordHit === true \|\| row\.keyMatch === "exact"/);
   assert.match(core, /keyMatch: exactQueryMatch \? "exact" : semantic\.keySimilarity > 0\.8 \? "possible" : "none"/);
   assert.doesNotMatch(page, /<th>Ближайший ключ<\/th>|<th>Сходство с ключом<\/th>|<th>Приоритет<\/th>/);
   assert.match(page, /function SortableHeader/);
@@ -117,6 +118,8 @@ test("keeps large analytical tables paginated and presents the three public docu
   assert.match(page, /ТЗ для страницы/);
   assert.match(page, /Копировать MD/);
   assert.match(page, /buildPageBrief/);
+  assert.match(reportView, /export function buildPageBrief/);
+  assert.match(page, /from "@\/lib\/report-view"/);
   assert.match(page, /\/api\/xmlriver-regions\?/);
   assert.match(page, /<datalist id=\{`xmlriver-regions-/);
   assert.match(page, /region: searchData\.region\?\.displayLabel \|\| searchData\.region\?\.label \|\| region/);
@@ -132,8 +135,8 @@ test("keeps large analytical tables paginated and presents the three public docu
   assert.match(css, /\.queryGrid\s*\{[^}]*align-items:\s*start/);
   assert.match(page, /следующее поле покажет только её регионы/);
   assert.match(page, /Выберите город, регион или всю страну из подсказок XMLRiver/);
-  assert.match(page, /nesting\.mergeable !== true/);
-  assert.match(page, /nesting\.ownMergeParentComplete !== true/);
+  assert.match(reportView, /nesting\.mergeable !== true/);
+  assert.match(reportView, /nesting\.ownMergeParentComplete !== true/);
   assert.match(page, /nestedChildren/);
   assert.doesNotMatch(page, /ngramNestingNote|частично внутри|все найденные вхождения внутри|Вложенность:/);
   assert.match(page, /https:\/\/t\.me\/closedchannelkotenkov/);
