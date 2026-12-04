@@ -11,7 +11,7 @@ import { CLOUD_LAYOUT_HEIGHT, CLOUD_LAYOUT_WIDTH, packCloudWords } from "@/lib/c
 import { LANGUAGE_OPTIONS, languageCapability } from "@/lib/language-support";
 import type { XmlRiverRegion } from "@/lib/xmlriver-regions";
 import { NGRAM_CSV_COLUMNS, TERM_CSV_COLUMNS, reportCsv } from "@/lib/report-csv";
-import { ZONES, countUp, ngramKeyMark, termsForZone, ngramsForZone, buildPageBrief, type SearchEngine, type Device, type StatusValue, type ZoneKey, type TermRow, type NgramRow, type CloudWord, type ComparisonProfile, type AnalysisResult } from "@/lib/report-view";
+import { ZONES, countUp, ngramKeyMark, termsForZone, ngramsForZone, buildPageBrief, type SearchEngine, type Device, type StatusValue, type ZoneKey, type TermRow, type CloudWord, type ComparisonProfile, type AnalysisResult } from "@/lib/report-view";
 import styles from "./analyzer.module.css";
 
 type InputMode = "url" | "text";
