@@ -56,8 +56,14 @@ jobs:
           npm install --package-lock-only --ignore-scripts
           # Separate experiment for remaining moderate advisories; preserve v2 build.
           npm view typescript-eslint@8.74.0 version
-          npm view vinext@1.4.7 version
-          npm install --package-lock-only --ignore-scripts --save-dev --save-exact typescript-eslint@8.74.0 vinext@1.4.7 @vitejs/plugin-rsc@0.5.41
+          npm view satori@0.33.5 version
+          npm view fflate@0.7.5 version
+          # Keep the verified v2 Node-compatible Vinext/RSC build. The newer
+          # Vinext bundle imports cloudflare: modules in ordinary Node.
+          npm install --package-lock-only --ignore-scripts --save-dev --save-exact typescript-eslint@8.74.0 vinext@1.0.0-beta.8 @vitejs/plugin-rsc@0.5.34
+          # Patch the SVG escaping and ZIP64 issues only in the OG dependency
+          # subtree. These overrides are experimental and require full tests.
+          npm pkg set 'overrides.@vercel/og.satori=0.33.5' 'overrides.satori.fflate=0.7.5'
           # Only the deprecated esbuild-kit loader's vulnerable 0.18.x child.
           # 0.25.12 is already used by the same Drizzle Kit tree in v2.
           npm pkg set 'overrides.@esbuild-kit/core-utils.esbuild=0.25.12'
@@ -70,6 +76,7 @@ jobs:
           npm audit --omit=dev --json > dependency-candidate/runtime.json || true
           node scripts/bar-release-audit.mjs dependency-candidate/all.json dependency-candidate/runtime.json dependency-candidate/summary.json
           node scripts/bar-dependency-tree-check.mjs package-lock.json
+          node scripts/bar-v3-dependency-check.mjs package-lock.json
       - name: Install and test candidate
         run: |
           npm ci
@@ -125,6 +132,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
           node scripts/bar-dependency-tree-check.mjs package-lock.json
           if ($LASTEXITCODE -ne 0) { throw 'dependency tree check failed' }
+          node scripts/bar-v3-dependency-check.mjs package-lock.json
+          if ($LASTEXITCODE -ne 0) { throw 'v3 dependency check failed' }
           if ((Get-FileHash package-lock.json).Hash -ne (Get-FileHash candidate-input/package-lock.json).Hash) { throw 'lock changed' }
           npm.cmd audit --json | Set-Content candidate-input/windows-all.json -Encoding utf8NoBOM
           npm.cmd audit --omit=dev --json | Set-Content candidate-input/windows-runtime.json -Encoding utf8NoBOM
