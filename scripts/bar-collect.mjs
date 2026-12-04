@@ -6,6 +6,7 @@ import { isIP } from "node:net";
 import { stopTermPresetFor } from "../lib/default-stop-terms.ts";
 import { exportOffline } from "./bar-offline.mjs";
 import { exportNewCorpus } from "./bar-new-corpus.mjs";
+import { publicationProfile } from "./bar-publication.mjs";
 
 function allowedPage(raw) {
   const url = new URL(raw);
@@ -30,7 +31,8 @@ function prepare(search, config) {
   if (typeof search.input.query !== "string" || !["google","yandex"].includes(search.input.engine)) throw new Error("Invalid search metadata");
   const language = config.language ?? search.input.language ?? "ru";
   if (typeof language !== "string") throw new Error("Invalid language");
-  const newPage = config.mode === "new-page";
+  if (config.mode === "publication") publicationProfile(config.platform);
+  const newPage = config.mode === "new-page" || config.mode === "publication";
   if (newPage && config.ownPage !== undefined) throw new Error("New page mode does not accept an existing own page");
   const own = newPage ? {text: "", url: ""} : config.ownPage;
   if (!own || typeof own !== "object" || (typeof own.text !== "string" && typeof own.url !== "string")) throw new Error("Supply own URL or own text");
@@ -97,7 +99,7 @@ async function main() {
   prepare(search, config);
   await mkdir(output); // New directory only: never overwrite existing reports.
   const { result, collection } = await collectSavedSearch(search, config);
-  if (config.mode === "new-page") await exportNewCorpus(result, output);
+  if (config.mode === "new-page" || config.mode === "publication") await exportNewCorpus(result, output, config.mode === "publication" ? publicationProfile(config.platform) : undefined);
   else await exportOffline(result, output);
   await writeFile(join(output, "collection.json"), JSON.stringify(collection, null, 2), "utf8");
   console.log("Collected " + collection.analyzed + "/" + collection.expected + "; direct requests: " + collection.directAttempts);
