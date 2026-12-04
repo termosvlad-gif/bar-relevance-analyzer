@@ -70,3 +70,7 @@ dev-error.log
 # Local BAR Headless reports (never commit real corpora)
 /reports/
 /headless-demo/
+
+# Private local SEO handoff sessions (choose a directory outside the repository)
+/private-session*/
+/bar-sessions/
