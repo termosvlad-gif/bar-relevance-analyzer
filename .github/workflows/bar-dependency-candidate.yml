@@ -47,7 +47,13 @@ jobs:
           npm view react-dom@19.3.1 version
           npm view react-server-dom-webpack@19.3.1 version
           npm install --package-lock-only --ignore-scripts --save-exact react@19.3.1 react-dom@19.3.1
-          npm install --package-lock-only --ignore-scripts --save-dev --save-exact react-server-dom-webpack@19.3.1 vite@8.4.1 '@cloudflare/vite-plugin@^1.54.0' 'wrangler@^4.126.0'
+          npm install --package-lock-only --ignore-scripts --save-dev --save-exact react-server-dom-webpack@19.3.1 vite@8.4.1 @cloudflare/vite-plugin@1.72.0 wrangler@4.171.0
+          # Last candidate showed these exact patched versions in its root Wrangler tree.
+          # Align the plugin's nested tree with that already resolved tree.
+          npm view ws@8.23.1 version
+          npm view miniflare@5.20261201.0-beta version
+          npm pkg set 'overrides.ws=8.23.1' 'overrides.miniflare=5.20261201.0-beta' 'overrides.wrangler=$wrangler'
+          npm install --package-lock-only --ignore-scripts
           # Resolve compatible transitive fixes, never allow a force downgrade.
           npm audit fix --package-lock-only --ignore-scripts > dependency-candidate/audit-fix.txt 2>&1 || true
           cp package.json package-lock.json dependency-candidate/
@@ -55,15 +61,22 @@ jobs:
           npm audit --json > dependency-candidate/all.json || true
           npm audit --omit=dev --json > dependency-candidate/runtime.json || true
           node scripts/bar-release-audit.mjs dependency-candidate/all.json dependency-candidate/runtime.json dependency-candidate/summary.json
+          node scripts/bar-dependency-tree-check.mjs package-lock.json
       - name: Install and test candidate
         run: |
           npm ci
+          cmp package.json dependency-candidate/package.json
+          cmp package-lock.json dependency-candidate/package-lock.json
+          npm ls ws miniflare wrangler --all --json > dependency-candidate/installed-tree.json
+          npm audit --json > dependency-candidate/installed-all.json || true
+          npm audit --omit=dev --json > dependency-candidate/installed-runtime.json || true
+          node scripts/bar-release-audit.mjs dependency-candidate/installed-all.json dependency-candidate/installed-runtime.json dependency-candidate/installed-summary.json
           npm run check
           node --experimental-strip-types scripts/bar-offline.mjs parity-demo/after/snapshot.json parity-updated
           node scripts/bar-dependency-parity.mjs parity-reference/report.json parity-updated/report.json
           node --experimental-strip-types scripts/bar-offline-smoke.mjs candidate-smoke
       - name: Dependency release gate
-        run: node -e "if(!require('./dependency-candidate/summary.json').releaseEligible)process.exit(1)"
+        run: node -e "for(const p of ['summary','installed-summary'])if(!require('./dependency-candidate/'+p+'.json').releaseEligible)process.exit(1)"
       - name: Upload candidate evidence even if gate fails
         if: always()
         uses: actions/upload-artifact@v4
@@ -101,6 +114,15 @@ jobs:
         run: |
           npm.cmd ci
           if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
+          node scripts/bar-dependency-tree-check.mjs package-lock.json
+          if ($LASTEXITCODE -ne 0) { throw 'dependency tree check failed' }
+          if ((Get-FileHash package-lock.json).Hash -ne (Get-FileHash candidate-input/package-lock.json).Hash) { throw 'lock changed' }
+          npm.cmd audit --json | Set-Content candidate-input/windows-all.json -Encoding utf8NoBOM
+          npm.cmd audit --omit=dev --json | Set-Content candidate-input/windows-runtime.json -Encoding utf8NoBOM
+          node scripts/bar-release-audit.mjs candidate-input/windows-all.json candidate-input/windows-runtime.json candidate-input/windows-summary.json
+          if ($LASTEXITCODE -ne 0) { throw 'Windows audit failed' }
+          node -e "if(!require('./candidate-input/windows-summary.json').releaseEligible)process.exit(1)"
+          if ($LASTEXITCODE -ne 0) { throw 'Windows dependency gate failed' }
           npm.cmd run build
           if ($LASTEXITCODE -ne 0) { throw 'build failed' }
           npm.cmd test
@@ -117,7 +139,8 @@ jobs:
           Expand-Archive -LiteralPath $base -DestinationPath $stage
           Copy-Item package.json (Join-Path $stage 'package.json') -Force
           Copy-Item package-lock.json (Join-Path $stage 'package-lock.json') -Force
-          Copy-Item candidate-input/summary.json (Join-Path $stage 'dependency-audit.json')
+          Copy-Item candidate-input/installed-summary.json (Join-Path $stage 'dependency-audit.json')
+          Copy-Item candidate-input/windows-summary.json (Join-Path $stage 'dependency-audit-windows.json')
           tar.exe -a -cf $source -C $stage .
           if ($LASTEXITCODE -ne 0) { throw 'source backup failed' }
           foreach ($folder in @('dist','node_modules')) {
@@ -160,6 +183,14 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Windows PDF failed' }
           } finally { Pop-Location }
           Get-FileHash (Join-Path $root 'BAR-Headless-Windows-x64-candidate.zip'), (Join-Path $root 'BAR-Headless-source-candidate.zip') -Algorithm SHA256 | Format-List | Out-File (Join-Path $root 'BAR-SHA256.txt') -Encoding utf8
+      - name: Save Windows audit evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: BAR-dependency-windows-audit
+          path: candidate-input/windows-*.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Upload verified candidate (not production release)
         uses: actions/upload-artifact@v4
         with:
