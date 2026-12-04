@@ -1,4 +1,4 @@
-import { mkdir,readFile,writeFile,rename,rm,stat } from "node:fs/promises";
+import { mkdir,readFile,writeFile,rename,stat } from "node:fs/promises";
 import { join,resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
