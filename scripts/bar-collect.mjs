@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { callWorker } from "./bar-worker.mjs";
+import { createHtmlCapture,exportHtmlArchive } from "./bar-html-archive.mjs";
 import { isIP } from "node:net";
 import { stopTermPresetFor } from "../lib/default-stop-terms.ts";
 import { exportOffline } from "./bar-offline.mjs";
@@ -66,6 +67,7 @@ export async function collectSavedSearch(search, config, fetchImpl = globalThis.
   const origins = new Set([...payload.competitors, payload.ownPage].filter(row => row?.url && !row.text).map(row => allowedPage(row.url).origin));
   const budget = 4 * (payload.competitors.length + (payload.newPage || payload.ownPage?.text ? 0 : 1));
   let directAttempts = 0, blockedAttempts = 0;
+  const capture = createHtmlCapture();
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (resource, options = {}) => {
     let url;
@@ -77,14 +79,14 @@ export async function collectSavedSearch(search, config, fetchImpl = globalThis.
       throw new Error("Request outside the direct collection allowlist or budget");
     }
     directAttempts++;
-    return fetchImpl(resource, { ...options, redirect: "manual" });
+    return capture.wrap(url.href, await fetchImpl(resource, { ...options, redirect: "manual" }));
   };
   try {
     const { response, result } = await callWorker("/api/analyze-run", payload, () => directAttempts + blockedAttempts);
     if (!response.ok) throw new Error("Collection failed; saved search remains available");
     const complete = result.meta.competitorsAnalyzed === payload.competitors.length &&
       !result.snapshot.competitors.some(row => row.truncated) && !result.snapshot.own.truncated;
-    return { result, collection: { format: "bar-collection-v1", complete, expected: payload.competitors.length,
+    return { result, htmlArchive: capture.records, collection: { format: "bar-collection-v1", complete, expected: payload.competitors.length,
       analyzed: result.meta.competitorsAnalyzed, directAttempts, blockedAttempts, snapshotId: result.snapshot.id } };
   } finally { globalThis.fetch = originalFetch; }
 }
@@ -98,7 +100,8 @@ async function main() {
   const search = await json(searchPath), config = await json(configPath);
   prepare(search, config);
   await mkdir(output); // New directory only: never overwrite existing reports.
-  const { result, collection } = await collectSavedSearch(search, config);
+  const { result, collection, htmlArchive } = await collectSavedSearch(search, config);
+  await exportHtmlArchive(result, htmlArchive, join(output,"html-archive"));
   if (config.mode === "new-page" || config.mode === "publication") await exportNewCorpus(result, output, config.mode === "publication" ? publicationProfile(config.platform) : undefined);
   else await exportOffline(result, output);
   await writeFile(join(output, "collection.json"), JSON.stringify(collection, null, 2), "utf8");

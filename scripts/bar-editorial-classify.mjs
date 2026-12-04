@@ -23,10 +23,10 @@ export const classificationSchema=shape(["commercialMatrix","decisions"],{
 const instruction="Ты коммерческий редактор и SEO-специалист. Классифицируй каждую переданную строку ровно один раз, не меняй ID. Факты и полезность важнее чисел. apply: релевантно, укажи блок и целое целевое число в исходном диапазоне, P1/P2/P3. exclude: только явный тематический шум с конкретной причиной, X, block пустая строка, target=0; точный ключ не исключать. defer: нужны данные, причина, block пустая строка, target=0; не угадывай. Для commercialMatrix верни ровно переданные факторы; improve допускается только с индексами предоставленных evidence, unverified для неподтвержденных фактов. Не выдавай статистику конкурентов за подтвержденные условия. Не редактируй HTML, не меняй исходный корпус, не добавляй факты. Верни только структурированный JSON.";
 function makeBatches(input,size){
   if(!Number.isSafeInteger(size)||size<25||size>300)throw new Error("Batch size must be 25–300");
-  const pending=input.semanticRows.filter(row=>row.action!=="retain");
+  const {semanticRows,commercialMatrix,...context}=input;
+  const pending=semanticRows.filter(row=>row.action!=="retain");
   // All rows, not just high-importance ones. Matrix is requested once.
   const count=Math.max(1,Math.ceil(pending.length/size));
-  const {semanticRows,commercialMatrix,...context}=input;
   return Array.from({length:count},(_,index)=>{
     const batch={format:"bar-editorial-batch-v1",inputId:input.id,index,total:count,
       context:{...context,format:input.format},commercialMatrix:index===0?commercialMatrix:[],

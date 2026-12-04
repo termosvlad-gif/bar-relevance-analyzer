@@ -41,6 +41,11 @@ test("one pipeline uses mocked XMLRiver once, collects HTML, freezes corpus and 
     const final=await read(join(result.reportDirectory,"report.json"));
     assert.equal(base.snapshot.id,final.snapshot.id);
     assert.deepEqual(base.snapshot.competitors,final.snapshot.competitors);
+    const archive=await read(join(root,"html-archive","manifest.json"));
+    assert.equal(archive.snapshotId,base.snapshot.id);
+    assert.equal(archive.completeCompetitors,true);
+    assert.equal(archive.entries.filter(x=>x.role==="competitor").length,3);
+    assert.match(await readFile(join(root,"html-archive",archive.entries[0].file),"utf8"),/Аренда автомобилей на неделю/);
     assert.equal((await continuePipeline(root,()=>assert.fail("do not call editor again"))).state,"completed");
     assert.equal(paid,1);assert.equal(direct,4);
   }finally{delete process.env.XMLRIVER_USER;delete process.env.XMLRIVER_KEY;await rm(temp,{recursive:true,force:true});}
@@ -57,5 +62,31 @@ test("initial pipeline refuses missing permission and never retries interrupted 
     assert.equal((await continuePipeline(root,never)).state,"initial-stage-not-complete");
     await assert.rejects(()=>startPipeline(root,spec,{allowDirectHttp:true,xmlriverRequests:1},never,{search:never}),/EEXIST/);
     assert.equal(calls,1);
+  }finally{await rm(temp,{recursive:true,force:true});}
+});
+
+test("integrated classification compiles policy before optimization and resumes without search",async()=>{
+  const temp=await mkdtemp(join(tmpdir(),"bar-auto-pipeline-")),root=join(temp,"job");
+  let collectionCalls=0,classificationCalls=0,edit=0;
+  const {policy,...rest}=spec;
+  const auto={...rest,inputMode:"saved-search",search:{format:"bar-search-v1",complete:true,input:spec.searchInput,
+    competitors:[1,2,3].map(position=>({name:"Competitor "+position,url:"https://site-"+position+".test/car",position}))},
+    editorial:{target,intent:policy.intent,evidence:[{fact:"Synthetic",source:"fixture"}],protectedFragments:[fragment],maxIterations:2,batchSize:25}};
+  const classifier=batch=>{
+    classificationCalls++;
+    return {commercialMatrix:batch.commercialMatrix.map(x=>({id:x.id,state:"unverified",action:"Check",evidenceRefs:[]})),
+      decisions:batch.semanticRows.map(x=>({id:x.id,decision:"apply",priority:"P2",reason:"Synthetic",block:"Условия",target:x.min}))};
+  };
+  const provider=request=>{edit++;return stop(request);};
+  try{
+    let result=await startPipeline(root,auto,{allowDirectHttp:true},provider,{classifier,maxClassificationCalls:1,
+      collect:(search,config)=>{collectionCalls++;return collectSavedSearch(search,config,async resource=>new Response(new URL(resource).hostname==="our-site.test"?html:html.replace("</p>"," Аренда автомобилей на неделю. Условия договора, стоимость страховки.</p>"),{headers:{"content-type":"text/html"}}));}});
+    for(let i=0;i<100&&result.state==="classification-invocation-limit";i++)result=await continuePipeline(root,provider,{classifier,maxClassificationCalls:5});
+    assert.equal(result.state,"completed");
+    assert.equal(collectionCalls,1);assert.ok(classificationCalls>=1);assert.equal(edit,1);
+    const policyFile=await read(join(root,"classification","policy.json"));assert.equal(policyFile.target,target);
+    const archive=await read(join(root,"html-archive","manifest.json"));assert.equal(archive.completeCompetitors,true);
+    const done=await continuePipeline(root,()=>assert.fail("already completed"),{classifier:()=>assert.fail("classification already completed")});
+    assert.equal(done.state,"completed");assert.equal(collectionCalls,1);
   }finally{await rm(temp,{recursive:true,force:true});}
 });

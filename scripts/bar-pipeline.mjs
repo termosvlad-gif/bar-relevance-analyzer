@@ -1,4 +1,4 @@
-import { mkdir,readFile,writeFile,rename,stat } from "node:fs/promises";
+import { mkdir,readFile,writeFile,rename,stat,rm } from "node:fs/promises";
 import { join,resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
@@ -8,6 +8,9 @@ import { exportOffline } from "./bar-offline.mjs";
 import { initChatSession } from "./bar-chat-session.mjs";
 import { runJob,localProvider } from "./bar-job.mjs";
 import { codexProvider } from "./bar-codex-provider.mjs";
+import { prepareEditorialInput } from "./bar-editorial-input.mjs";
+import { classifyEditorial,editorialCodexProvider } from "./bar-editorial-classify.mjs";
+import { exportHtmlArchive,verifyHtmlArchive } from "./bar-html-archive.mjs";
 
 const json=async path=>JSON.parse((await readFile(path,"utf8")).replace(/^\uFEFF/u,""));
 const save=(path,value)=>writeFile(path,JSON.stringify(value,null,2),{encoding:"utf8",flag:"wx"});
@@ -21,14 +24,20 @@ const baseResult=(state,extra={})=>({format:"bar-pipeline-status-v1",state,publi
 function validateSpec(spec,permissions){
   if(spec?.format!=="bar-site-pipeline-v1"||!["baseline","saved-search","xmlriver"].includes(spec.inputMode))
     throw new Error("Expected existing-page pipeline specification");
-  if(!present(spec.sourceHtml)||spec.sourceHtml.length>2_000_000||!spec.policy||
-    !["target","intent","commercialMatrix","semanticPlan","evidence"].every(key=>present(spec.policy[key]))||
-    !Array.isArray(spec.policy.protectedFragments)||!spec.policy.protectedFragments.length||
-    !spec.policy.protectedFragments.every(x=>present(x)&&spec.sourceHtml.includes(x))||
-    !Array.isArray(spec.policy.exclusions)||!Number.isSafeInteger(spec.policy.maxIterations??3)||
-    (spec.policy.maxIterations??3)<1||(spec.policy.maxIterations??3)>5)
-    throw new Error("Full source HTML and reviewed editorial policy required");
-  const target=new URL(spec.policy.target);
+  const config=spec.editorial??spec.policy;
+  if(Boolean(spec.editorial)===Boolean(spec.policy)||!present(spec.sourceHtml)||spec.sourceHtml.length>2_000_000||!config||
+    !["target","intent"].every(key=>present(config[key]))||
+    !Array.isArray(config.protectedFragments)||!config.protectedFragments.length||
+    !config.protectedFragments.every(x=>present(x)&&spec.sourceHtml.includes(x))||
+    !Number.isSafeInteger(config.maxIterations??3)||(config.maxIterations??3)<1||(config.maxIterations??3)>5)
+    throw new Error("Full source HTML and one editorial configuration required");
+  if(spec.editorial){
+    if(!Array.isArray(config.evidence)||!config.evidence.length||config.evidence.some(x=>!present(x?.fact)||!present(x?.source))||
+      !Number.isSafeInteger(config.batchSize??150)||(config.batchSize??150)<25||(config.batchSize??150)>300)
+      throw new Error("Sourced facts and valid classification batch size required");
+  }else if(!["commercialMatrix","semanticPlan","evidence"].every(key=>present(config[key]))||!Array.isArray(config.exclusions))
+    throw new Error("Reviewed editorial policy required");
+  const target=new URL(config.target);
   if(!["http:","https:"].includes(target.protocol)||target.username||target.password||target.hash)
     throw new Error("Policy target must be an exact page URL");
   if(spec.inputMode==="baseline"){
@@ -66,6 +75,10 @@ async function readReady(root){
   if(ready.format!=="bar-pipeline-ready-v1"||ready.specSha256!==hash(spec)||
     ready.baselineSha256!==hash(baseline)||ready.snapshotId!==baseline.snapshot.id)
     throw new Error("Pipeline checkpoint changed; do not resume");
+  if(ready.archiveSha256){
+    const archive=await verifyHtmlArchive(join(root,"html-archive"),baseline.snapshot);
+    if(hash(archive)!==ready.archiveSha256)throw new Error("Archive manifest changed");
+  }
   return {ready,spec,baseline};
 }
 export async function preparePipeline(root,spec,permissions={},deps={}){
@@ -76,7 +89,7 @@ export async function preparePipeline(root,spec,permissions={},deps={}){
   const frozen=JSON.parse(JSON.stringify(spec));
   await save(join(root,"spec.json"),frozen);
   const specSha256=hash(frozen);
-  let baseline;
+  let baseline,archiveSha256=null;
   let accounting={xmlriverAttemptsThisPreparation:0,directAttemptsThisPreparation:0};
   if(frozen.inputMode==="baseline"){
     baseline=frozen.baseline;
@@ -97,6 +110,8 @@ export async function preparePipeline(root,spec,permissions={},deps={}){
     await checkpoint(root,"collection",collected.collection);
     accounting.directAttemptsThisPreparation=collected.collection.directAttempts;
     baseline=collected.result;
+    const archive=await exportHtmlArchive(baseline,collected.htmlArchive??[],join(root,"html-archive"));
+    archiveSha256=hash(archive);
     if(!collected.collection.complete){
       await exportOffline(baseline,join(root,"incomplete-corpus"));
       return baseResult("collection-incomplete",accounting);
@@ -105,22 +120,50 @@ export async function preparePipeline(root,spec,permissions={},deps={}){
   await exportOffline(baseline,join(root,"baseline"));
   // initChatSession re-analyzes the supplied full HTML and checks calibration.
   // No model invocation before this check succeeds.
-  const session=await initChatSession(join(root,"session"),baseline,frozen.sourceHtml,frozen.policy);
+  let session=null,editorialInputSha256=null;
+  if(frozen.editorial){
+    const input=await prepareEditorialInput(baseline,frozen.sourceHtml,frozen.editorial);
+    await checkpoint(root,"editorial-input",input);
+    editorialInputSha256=hash(input);
+  }else session=await initChatSession(join(root,"session"),baseline,frozen.sourceHtml,frozen.policy);
   // Hash the persisted report, since JSON serialization omits undefined keys.
   await checkpoint(root,"ready",{format:"bar-pipeline-ready-v1",specSha256,
-    baselineSha256:hash(await json(join(root,"baseline","report.json"))),snapshotId:baseline.snapshot.id,accounting});
-  return baseResult("ready",{snapshotId:baseline.snapshot.id,accounting,sessionStatus:session.status});
+    baselineSha256:hash(await json(join(root,"baseline","report.json"))),snapshotId:baseline.snapshot.id,accounting,archiveSha256,editorialInputSha256});
+  return baseResult("ready",{snapshotId:baseline.snapshot.id,accounting,sessionStatus:session?.status??null});
 }
-export async function continuePipeline(root,provider){
+export async function continuePipeline(root,provider,options={}){
   if(!await exists(join(root,"ready.json")))return baseResult("initial-stage-not-complete",{reason:"Resume never repeats initial search or collection"});
-  const {ready}=await readReady(root);
-  const result=await runJob(join(root,"session"),provider);
-  return {...result,format:"bar-pipeline-status-v1",accounting:ready.accounting,publicationAuthorized:false};
+  const lock=join(root,".pipeline-lock");
+  await mkdir(lock);
+  try{
+    const {ready,spec,baseline}=await readReady(root);
+    if(spec.editorial){
+      const input=await json(join(root,"editorial-input.json"));
+      if(hash(input)!==ready.editorialInputSha256)throw new Error("Editorial input checkpoint changed");
+      if(typeof options.classifier!=="function")return baseResult("classification-required",{accounting:ready.accounting});
+      const classificationDir=join(root,"classification");
+      const review=await classifyEditorial(classificationDir,input,baseline,spec.sourceHtml,options.classifier,{
+        batchSize:spec.editorial.batchSize??150,maxCalls:options.maxClassificationCalls??1,resume:await exists(classificationDir)});
+      if(review.state!=="policy-compiled")return baseResult("classification-"+review.state,{classification:review,accounting:ready.accounting});
+      const policy=await json(review.policyFile);
+      const sessionDir=join(root,"session");
+      if(!await exists(sessionDir))await initChatSession(sessionDir,baseline,spec.sourceHtml,policy);
+      else{
+        const state=await json(join(sessionDir,"session.json"));
+        const expected={...policy,protectedFragments:[...new Set(policy.protectedFragments)]};
+        if(hash(state.baseline)!==hash(baseline)||state.sourceHtml!==spec.sourceHtml||hash(state.policy)!==hash(expected))
+          throw new Error("Session baseline or compiled policy changed");
+      }
+    }
+    const result=await runJob(join(root,"session"),provider);
+    return {...result,format:"bar-pipeline-status-v1",accounting:ready.accounting,publicationAuthorized:false};
+  }finally{await rm(lock,{recursive:true,force:true});}
 }
 export async function startPipeline(root,spec,permissions,provider,deps={}){
   if(typeof provider!=="function")throw new Error("Explicit editor required");
+  if(spec.editorial&&typeof deps.classifier!=="function")throw new Error("Explicit classification editor required");
   const prepared=await preparePipeline(root,spec,permissions,deps);
-  return prepared.state==="ready"?continuePipeline(root,provider):prepared;
+  return prepared.state==="ready"?continuePipeline(root,provider,deps):prepared;
 }
 async function main(){
   const [mode,root,...args]=process.argv.slice(2);
@@ -129,7 +172,7 @@ async function main(){
   const specPath=mode==="start"?args.shift():null;
   if(mode==="start"&&!specPath)throw new Error("Specification required");
   const permissions={},flags=new Set();
-  let editorPath,codexPath,allowChatgptUsage=false,maxCalls;
+  let editorPath,codexPath,allowChatgptUsage=false,maxCalls,maxClassificationCalls;
   while(args.length){
     const flag=args.shift();
     if(flags.has(flag))throw new Error("Duplicate flag");
@@ -140,15 +183,21 @@ async function main(){
     else if(flag==="--codex")codexPath=args.shift();
     else if(flag==="--allow-chatgpt-usage")allowChatgptUsage=true;
     else if(flag==="--max-editor-calls")maxCalls=Number(args.shift());
+    else if(flag==="--max-classification-calls")maxClassificationCalls=Number(args.shift());
     else throw new Error("Unknown flag");
   }
   if(mode==="resume"&&(permissions.allowDirectHttp||permissions.xmlriverRequests!==undefined))throw new Error("Resume is offline for BAR; no initial-network flags accepted");
   if(Boolean(editorPath)===Boolean(codexPath))throw new Error("Choose exactly one editor");
-  if(editorPath&&(allowChatgptUsage||maxCalls!==undefined))throw new Error("Codex flags require Codex editor");
+  if(editorPath&&(allowChatgptUsage||maxCalls!==undefined||maxClassificationCalls!==undefined))throw new Error("Codex flags require Codex editor");
   if(!await exists(resolve(editorPath??codexPath)))throw new Error("Editor not found");
   if(codexPath&&maxCalls===undefined)throw new Error("Explicit editor invocation limit required");
   const provider=editorPath?localProvider(editorPath):codexProvider({executable:codexPath,allowChatgptUsage,maxCalls});
-  const result=mode==="start"?await startPipeline(directory,await json(specPath),permissions,provider):await continuePipeline(directory,provider);
+  const options={};
+  if(maxClassificationCalls!==undefined){
+    options.maxClassificationCalls=maxClassificationCalls;
+    options.classifier=editorialCodexProvider({executable:codexPath,allowChatgptUsage,maxCalls:maxClassificationCalls});
+  }
+  const result=mode==="start"?await startPipeline(directory,await json(specPath),permissions,provider,options):await continuePipeline(directory,provider,options);
   console.log(JSON.stringify(result,null,2));
   if(result.state!=="completed")process.exitCode=2;
 }
