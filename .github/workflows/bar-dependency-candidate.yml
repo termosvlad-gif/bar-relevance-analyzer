@@ -57,7 +57,7 @@ jobs:
           # Separate experiment for remaining moderate advisories; preserve v2 build.
           npm view typescript-eslint@8.74.0 version
           npm view vinext@1.4.7 version
-          npm install --package-lock-only --ignore-scripts --save-dev --save-exact typescript-eslint@8.74.0 vinext@1.4.7
+          npm install --package-lock-only --ignore-scripts --save-dev --save-exact typescript-eslint@8.74.0 vinext@1.4.7 @vitejs/plugin-rsc@0.5.41
           # Only the deprecated esbuild-kit loader's vulnerable 0.18.x child.
           # 0.25.12 is already used by the same Drizzle Kit tree in v2.
           npm pkg set 'overrides.@esbuild-kit/core-utils.esbuild=0.25.12'

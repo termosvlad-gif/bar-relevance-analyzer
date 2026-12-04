@@ -27,3 +27,6 @@
 
 ## Кандидат v2 (47339373434)
 Linux: 122 теста, точная parity, 14 moderate / 0 high / 0 critical в lock и после установки. Production-only 0. Оставшиеся цепочки: typescript-eslint/minimatch (7 пакетов), vinext/@vercel/og/satori (3), drizzle-kit/@esbuild-kit/esm-loader/core-utils/esbuild (4). V3 — отдельная экспериментальная ветка, без принудительных downgrade и без отмены Windows v2. Полное устранение moderate ещё не подтверждено.
+
+
+Кандидат v2: workflow 47339373434 завершён успешно на Linux и Windows; 122 теста Linux, 115 тестов Windows, распакованный архив, PDF и parity подтверждены. Artifact 15845015001. Осталось 14 moderate; high/critical 0. Кандидат v3 (47340035308) остановился на ERESOLVE: Vinext 1.4.7 требует @vitejs/plugin-rsc ^0.5.37 вместо 0.5.34. Исправление — совместное обновление до 0.5.41, без --force/--legacy-peer-deps. Повторная проверка ещё не подтверждена. V2 остаётся неизменным.

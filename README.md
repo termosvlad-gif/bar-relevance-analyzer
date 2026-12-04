@@ -719,3 +719,6 @@ node --experimental-strip-types scripts/bar-job.mjs run private-session baseline
 ### Отдельный кандидат исправления оставшихся moderate
 
 Второй кандидат 47339373434 успешно прошёл Linux: 115 JS + 7 Python, полное равенство аналитики на сохранённом snapshot, 0 critical, 0 high, 14 moderate, production-only 0. Windows-кандидат собирается в исходной ветке. В отдельной ветке bar-seo-headless-dependency-v3 проверяется обновление typescript-eslint 8.74.0, vinext 1.4.7 и узкий override esbuild 0.25.12 только для @esbuild-kit/core-utils. Это экспериментальная комбинация, не утверждённая версия; совместимость старого loader с новым esbuild и нового Vinext не гарантирована. Проверяются все тесты, версия Drizzle CLI, аналитическая регрессия и нулевой итоговый аудит до упаковки. Не понижать Drizzle Kit принудительно. Ветка v2, основной сайт и старый lock не затрагиваются.
+
+
+Кандидат v2: workflow 47339373434 завершён успешно на Linux и Windows; 122 теста Linux, 115 тестов Windows, распакованный архив, PDF и parity подтверждены. Artifact 15845015001. Осталось 14 moderate; high/critical 0. Кандидат v3 (47340035308) остановился на ERESOLVE: Vinext 1.4.7 требует @vitejs/plugin-rsc ^0.5.37 вместо 0.5.34. Исправление — совместное обновление до 0.5.41, без --force/--legacy-peer-deps. Повторная проверка ещё не подтверждена. V2 остаётся неизменным.
