@@ -11,6 +11,7 @@ import { codexProvider } from "./bar-codex-provider.mjs";
 import { prepareEditorialInput } from "./bar-editorial-input.mjs";
 import { classifyEditorial,editorialCodexProvider } from "./bar-editorial-classify.mjs";
 import { exportHtmlArchive,verifyHtmlArchive } from "./bar-html-archive.mjs";
+import { analyzeCommercialArchive,commercialContext } from "./bar-commercial-analysis.mjs";
 
 const json=async path=>JSON.parse((await readFile(path,"utf8")).replace(/^\uFEFF/u,""));
 const save=(path,value)=>writeFile(path,JSON.stringify(value,null,2),{encoding:"utf8",flag:"wx"});
@@ -79,6 +80,10 @@ async function readReady(root){
     const archive=await verifyHtmlArchive(join(root,"html-archive"),baseline.snapshot);
     if(hash(archive)!==ready.archiveSha256)throw new Error("Archive manifest changed");
   }
+  if(ready.commercialSha256){
+    const commercial=await json(join(root,"commercial-analysis.json"));
+    if(hash(commercial)!==ready.commercialSha256||commercial.snapshotId!==baseline.snapshot.id)throw new Error("Commercial analysis checkpoint changed");
+  }
   return {ready,spec,baseline};
 }
 export async function preparePipeline(root,spec,permissions={},deps={}){
@@ -120,15 +125,21 @@ export async function preparePipeline(root,spec,permissions={},deps={}){
   await exportOffline(baseline,join(root,"baseline"));
   // initChatSession re-analyzes the supplied full HTML and checks calibration.
   // No model invocation before this check succeeds.
-  let session=null,editorialInputSha256=null;
+  let session=null,editorialInputSha256=null,commercialSha256=null,context;
+  if(archiveSha256){
+    const analysis=await analyzeCommercialArchive(join(root,"html-archive"),baseline.snapshot,frozen.sourceHtml);
+    await checkpoint(root,"commercial-analysis",analysis);
+    commercialSha256=hash(analysis);
+    context=commercialContext(analysis);
+  }
   if(frozen.editorial){
-    const input=await prepareEditorialInput(baseline,frozen.sourceHtml,frozen.editorial);
+    const input=await prepareEditorialInput(baseline,frozen.sourceHtml,{...frozen.editorial,competitorContext:context});
     await checkpoint(root,"editorial-input",input);
     editorialInputSha256=hash(input);
   }else session=await initChatSession(join(root,"session"),baseline,frozen.sourceHtml,frozen.policy);
   // Hash the persisted report, since JSON serialization omits undefined keys.
   await checkpoint(root,"ready",{format:"bar-pipeline-ready-v1",specSha256,
-    baselineSha256:hash(await json(join(root,"baseline","report.json"))),snapshotId:baseline.snapshot.id,accounting,archiveSha256,editorialInputSha256});
+    baselineSha256:hash(await json(join(root,"baseline","report.json"))),snapshotId:baseline.snapshot.id,accounting,archiveSha256,editorialInputSha256,commercialSha256});
   return baseResult("ready",{snapshotId:baseline.snapshot.id,accounting,sessionStatus:session?.status??null});
 }
 export async function continuePipeline(root,provider,options={}){

@@ -41,7 +41,7 @@ function semanticRows(report){
       reviewStatus:current>=min&&current<=max?"retain":"unreviewed"};
   }));
 }
-export async function prepareEditorialInput(report,html,{target,intent,evidence,protectedFragments,maxIterations=3}={}){
+export async function prepareEditorialInput(report,html,{target,intent,evidence,protectedFragments,maxIterations=3,competitorContext}={}){
   if(!nonempty(target)||!nonempty(intent)||!nonempty(html)||html.length>2_000_000||
     !Array.isArray(evidence)||!evidence.length||evidence.some(x=>!nonempty(x?.fact)||!nonempty(x?.source))||
     !Array.isArray(protectedFragments)||!protectedFragments.length||
@@ -55,13 +55,15 @@ export async function prepareEditorialInput(report,html,{target,intent,evidence,
   if(!verification.completeCorpus||!isDeepStrictEqual(after.summary,report.summary)||
     !isDeepStrictEqual(after.snapshot.own.zones,report.snapshot.own.zones))
     throw new Error("Incomplete corpus or source HTML calibration mismatch");
+  if(competitorContext!==undefined&&(competitorContext?.format!=="bar-commercial-context-v1"||competitorContext.snapshotId!==report.snapshot.id||competitorContext.ownHtmlSha256!==hash(html)||!Array.isArray(competitorContext.comparison)))throw new Error("Commercial context belongs to different input");
   const rows=semanticRows(report);
-  const id=hash({report:hash(report),html:hash(html),target:url.href,intent,evidence,protectedFragments,maxIterations});
+  const id=hash({report:hash(report),html:hash(html),target:url.href,intent,evidence,protectedFragments,maxIterations,competitorContext});
   return {format:"bar-editorial-input-v1",id,snapshotId:report.snapshot.id,baselineSha256:hash(report),sourceSha256:hash(html),
     target:url.href,intent,queries:report.meta.queries,evidence,protectedFragments,maxIterations,
     sourceHtml:html,summary:report.summary,
     competitorInventory:report.documents.filter(row=>!row.ours).map(row=>({url:row.url,title:row.title,position:row.position,words:row.words,headings:row.headings})),
-    competitorLimitations:"Snapshot contains analytical statistics, not complete competitor HTML. Commercial factors and facts cannot be inferred from term counts.",
+    ...(competitorContext?{competitorContext}:{}),
+    competitorLimitations:competitorContext?"Static archived HTML observations only; not verified offer facts or rendered DOM.":"Snapshot contains analytical statistics, not complete competitor HTML. Commercial factors and facts cannot be inferred from term counts.",
     commercialMatrix:factors.map(([id,label])=>({id,label,state:"unreviewed",evidenceRefs:[],action:""})),
     semanticRows:rows,rules,publicationAuthorized:false};
 }
@@ -101,7 +103,7 @@ export async function compileEditorialPolicy(input,review,report,html){
   }
   if(seen.size!==pending.length)throw new Error("Every original recommendation must be reviewed");
   const policy={target:input.target,intent:input.intent,
-    commercialMatrix:JSON.stringify(review.commercialMatrix),
+    commercialMatrix:JSON.stringify( input.competitorContext?{review:review.commercialMatrix,observations:input.competitorContext.comparison,note:input.competitorContext.note}:review.commercialMatrix),
     semanticPlan:JSON.stringify(plan),
     evidence:JSON.stringify(input.evidence),protectedFragments:input.protectedFragments,exclusions,maxIterations:input.maxIterations};
   // Confirm the compiled policy is accepted by the original optimizer.

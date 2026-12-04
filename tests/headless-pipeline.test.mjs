@@ -74,6 +74,8 @@ test("integrated classification compiles policy before optimization and resumes 
     editorial:{target,intent:policy.intent,evidence:[{fact:"Synthetic",source:"fixture"}],protectedFragments:[fragment],maxIterations:2,batchSize:25}};
   const classifier=batch=>{
     classificationCalls++;
+    assert.equal(batch.context.competitorContext.scanned,3);
+    assert.equal(batch.context.competitorContext.complete,true);
     return {commercialMatrix:batch.commercialMatrix.map(x=>({id:x.id,state:"unverified",action:"Check",evidenceRefs:[]})),
       decisions:batch.semanticRows.map(x=>({id:x.id,decision:"apply",priority:"P2",reason:"Synthetic",block:"Условия",target:x.min}))};
   };
@@ -85,6 +87,8 @@ test("integrated classification compiles policy before optimization and resumes 
     assert.equal(result.state,"completed");
     assert.equal(collectionCalls,1);assert.ok(classificationCalls>=1);assert.equal(edit,1);
     const policyFile=await read(join(root,"classification","policy.json"));assert.equal(policyFile.target,target);
+    assert.ok(JSON.parse(policyFile.commercialMatrix).observations.length>0);
+    const commercial=await read(join(root,"commercial-analysis.json"));assert.equal(commercial.scanned,3);
     const archive=await read(join(root,"html-archive","manifest.json"));assert.equal(archive.completeCompetitors,true);
     const done=await continuePipeline(root,()=>assert.fail("already completed"),{classifier:()=>assert.fail("classification already completed")});
     assert.equal(done.state,"completed");assert.equal(collectionCalls,1);
