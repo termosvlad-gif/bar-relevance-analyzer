@@ -115,6 +115,15 @@ export async function submitChatResponse(root,response){
   }finally{await rm(lock,{recursive:true,force:true});}
 }
 
+export async function getChatSession(root){
+  const state=await json(join(root,"session.json"));
+  const {prepared,evaluated}=await reconstruct(state);
+  const status=statusFor(prepared,evaluated,state.stopReason);
+  const round=evaluated.history.length+(state.stopReason?1:0);
+  return {status,dir:join(root,"round-"+String(round).padStart(2,"0")),
+    request:status.done?null:makeRequest(prepared,evaluated,status.nextRound)};
+}
+
 async function main(){
   const [mode,root,...args]=process.argv.slice(2);
   if(!root||!["init","submit","status"].includes(mode))throw new Error("Usage: bar-chat-session.mjs init session-dir baseline-report.json source.html policy.json | submit session-dir response.json | status session-dir");
