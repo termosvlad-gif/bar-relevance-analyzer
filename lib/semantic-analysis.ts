@@ -49,6 +49,8 @@ export type AnalyzeRequest = {
   ownPage?: PageInput;
   competitors?: PageInput[];
   snapshot?: CorpusSnapshot;
+  /** Full unpublished HTML; only accepted with a fixed corpus. */
+  ownHtml?: string;
   search?: SearchContext;
   stopWords?: string | string[];
   stopPhrases?: string | string[];
@@ -1802,6 +1804,9 @@ async function buildSnapshot(payload: AnalyzeRequest, serpQuery: string, depende
 function roundTo50(value: number) { return Math.max(50, Math.round(value / 50) * 50); }
 
 export async function analyzePayload(payload: AnalyzeRequest, dependencies: AnalyzeDependencies = {}) {
+  if (payload.ownHtml !== undefined && (!payload.snapshot || typeof payload.ownHtml !== "string" || !payload.ownHtml.trim() || payload.ownHtml.length > MAX_REMOTE_LENGTH)) {
+    throw new Error("Для замены HTML нужен snapshot v5 и непустой HTML до 2 000 000 символов");
+  }
   const queries = parseQueries(payload);
   const payloadSerpQuery = typeof payload.serpQuery === "string" ? payload.serpQuery.trim() : "";
   const snapshotSerpQuery = typeof payload.snapshot?.serpQuery === "string" ? payload.snapshot.serpQuery.trim() : "";
@@ -1824,7 +1829,23 @@ export async function analyzePayload(payload: AnalyzeRequest, dependencies: Anal
     ...snapshot.competitors.slice(0, SNAPSHOT_COMPETITORS_MAXIMUM)
       .map((document, index) => deserializeDocument(document, language, `snapshot.competitors[${index}]`)),
   ];
-  const ownPage = boundedDocuments[0];
+  let ownPage = boundedDocuments[0];
+  if (payload.ownHtml !== undefined) {
+    // Same extraction and analysis as a fetched page, but never fetch a URL.
+    const extracted = extractHtml(payload.ownHtml);
+    if (!extracted.title || !/<body\b[^>]*>/i.test(payload.ownHtml) || extracted.text.length < 80) {
+      throw new Error("Вставьте полный HTML страницы с Title, body и содержательным текстом");
+    }
+    if (extracted.text.length > MAX_TEXT_LENGTH || Object.values(extracted.zones).some(zone => zone.blocks.join("\n").length > MAX_TEXT_LENGTH)) {
+      throw new Error("HTML превышает лимит извлечённого текста; частичный анализ не выполнен");
+    }
+    ownPage = analyzePrepared({
+      name: ownPage.name, url: ownPage.url, position: ownPage.position,
+      title: extracted.title, text: extracted.text, headings: extracted.headings,
+      truncated: false, htmlLanguage: extracted.htmlLanguage, source: "text",
+      qualityScore: 100, zones: limitPreparedZones(extracted.zones),
+    }, language);
+  }
   const competitors = boundedDocuments.slice(1);
   snapshot = {
     ...snapshot,

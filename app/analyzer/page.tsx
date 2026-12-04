@@ -10,6 +10,7 @@ import {
 import { CLOUD_LAYOUT_HEIGHT, CLOUD_LAYOUT_WIDTH, packCloudWords } from "@/lib/cloud-layout";
 import { LANGUAGE_OPTIONS, languageCapability } from "@/lib/language-support";
 import type { XmlRiverRegion } from "@/lib/xmlriver-regions";
+import { NGRAM_CSV_COLUMNS, TERM_CSV_COLUMNS, reportCsv } from "@/lib/report-csv";
 import styles from "./analyzer.module.css";
 
 type InputMode = "url" | "text";
@@ -585,17 +586,17 @@ function StopFields({
   </div>;
 }
 
-function downloadCsv(name: string, rows: Record<string, unknown>[]) {
-  if (!rows.length) return;
-  const keys = Object.keys(rows[0]);
-  const escape = (value: unknown) => `"${String(value ?? "").replaceAll('"', '""')}"`;
-  const csv = [keys.map(escape).join(";"), ...rows.map((row) => keys.map((key) => escape(row[key])).join(";"))].join("\n");
-  const url = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" }));
+function downloadReportFile(name: string, contents: string, type: string) {
+  const url = URL.createObjectURL(new Blob([contents], { type }));
   const link = document.createElement("a");
   link.href = url;
   link.download = name;
   link.click();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function downloadCsv(name: string, columns: readonly string[], rows: Record<string, unknown>[]) {
+  downloadReportFile(name, reportCsv(columns, rows), "text/csv;charset=utf-8");
 }
 
 function Status({ value }: { value: StatusValue }) {
@@ -668,6 +669,8 @@ export default function AnalyzerPage() {
   const [xmlUser, setXmlUser] = useState("");
   const [xmlKey, setXmlKey] = useState("");
   const [result, setResult] = useState<AnalysisResult | null>(null);
+  const [draftHtml, setDraftHtml] = useState("");
+  const [previousSummary, setPreviousSummary] = useState<AnalysisResult["summary"] | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadingText, setLoadingText] = useState("Ищем конкурентов в выдаче XMLRiver…");
   const [error, setError] = useState("");
@@ -844,7 +847,7 @@ export default function AnalyzerPage() {
     event.preventDefault();
     if (!canAnalyze) return;
     setActiveZone("all"); setTermFilter("Все"); setTermPage(1); setChartLimit(CHART_PAGE_SIZE); setNgramZone("all"); setNgramPage(1); setCloudZone("all");
-    setLoading(true); setLoadingText("Ищем конкурентов в выдаче XMLRiver…"); setError(""); setResult(null);
+    setLoading(true); setLoadingText("Ищем конкурентов в выдаче XMLRiver…"); setError(""); setResult(null); setPreviousSummary(null); setDraftHtml("");
     sessionStorage.removeItem(REPORT_STORAGE_KEY); sessionStorage.removeItem(LEGACY_REPORT_STORAGE_KEY);
     try {
       const searchResponse = await fetch("/api/search-competitors", {
@@ -881,8 +884,86 @@ export default function AnalyzerPage() {
       });
       const data = await response.json() as AnalysisResult & { error?: string };
       if (!response.ok) throw new Error(data.error || "Не удалось пересчитать отчёт");
+      setPreviousSummary(null);
       setResult(data); setAnalysisKeys(data.meta.queries.join("\n")); saveReport(data, stopWords, stopPhrases);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Не удалось пересчитать отчёт"); }
+    finally { setLoading(false); }
+  };
+
+  const exportSnapshot = () => {
+    if (!result || !isCurrentSnapshot(result.snapshot)) return;
+    const archive = {
+      format: "bar-corpus-v1", snapshot: result.snapshot, queries: result.meta.queries,
+      stopWords: result.meta.stopWords ?? [], stopPhrases: result.meta.stopPhrases ?? [],
+    };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(archive)], { type: "application/json" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "bar-snapshot.json";
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const importSnapshot = async (file: File) => {
+    if (loading) return;
+    setLoading(true); setLoadingText("Восстанавливаем сохранённый корпус без поиска…"); setError("");
+    try {
+      if (file.size > 50_000_000) throw new Error("Файл корпуса превышает лимит 50 МБ");
+      const archive = JSON.parse(await file.text()) as {
+        format?: string; snapshot?: unknown; queries?: unknown; stopWords?: unknown; stopPhrases?: unknown;
+      };
+      const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(item => typeof item === "string");
+      if (!archive || archive.format !== "bar-corpus-v1" || !isCurrentSnapshot(archive.snapshot) ||
+          !strings(archive.queries) || !archive.queries.length || archive.queries.length > 20 ||
+          !strings(archive.stopWords) || !strings(archive.stopPhrases)) throw new Error("Некорректный файл корпуса БАР");
+      const response = await fetch("/api/analyze-run", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ snapshot: archive.snapshot, queries: archive.queries, stopWords: archive.stopWords, stopPhrases: archive.stopPhrases }),
+      });
+      const data = await response.json() as AnalysisResult & { error?: string };
+      if (!response.ok) throw new Error(data.error || "Не удалось восстановить корпус");
+      const words = (data.meta.stopWords ?? []).join("\n");
+      const phrases = (data.meta.stopPhrases ?? []).join("\n");
+      const snapshot = data.snapshot as { own: { name: string; url: string } };
+      setResult(data); setSerpQuery(data.meta.serpQuery); setAnalysisKeys(data.meta.queries.join("\n"));
+      setLanguage(data.meta.language); setStopWords(words); setStopPhrases(phrases);
+      setEngine(data.meta.engine || "yandex"); setRegion(data.meta.region || ""); setDevice(data.meta.device || "desktop");
+      setCompetitorCount(data.meta.competitorsAnalyzed);
+      setOwnPage({ name: snapshot.own.name, mode: "url", url: snapshot.own.url, text: "" });
+      setPreviousSummary(null); setDraftHtml("");
+      setActiveZone("all"); setTermPage(1); setNgramZone("all"); setNgramPage(1); setCloudZone("all");
+      saveReport(data, words, phrases);
+      requestAnimationFrame(() => document.getElementById("report")?.scrollIntoView({ behavior: "smooth" }));
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Не удалось восстановить корпус"); }
+    finally { setLoading(false); }
+  };
+
+  const loadDraftHtml = async (file: File) => {
+    try {
+      if (file.size > 8_000_000) throw new Error("HTML-файл слишком большой");
+      const html = await file.text();
+      if (html.length > 2_000_000) throw new Error("HTML превышает лимит 2 000 000 символов");
+      setDraftHtml(html); setError("");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Не удалось прочитать HTML"); }
+  };
+
+  const analyzeDraft = async () => {
+    if (!result || !snapshotIsCurrent || !draftHtml.trim() || loading) return;
+    // Compare with the applied report settings, not pending editor changes.
+    const previous = result.summary;
+    const words = (result.meta.stopWords ?? []).join("\n");
+    const phrases = (result.meta.stopPhrases ?? []).join("\n");
+    setLoading(true); setLoadingText("Проверяем черновой HTML на прежнем корпусе…"); setError("");
+    try {
+      const response = await fetch("/api/analyze-run", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ snapshot: result.snapshot, ownHtml: draftHtml, queries: result.meta.queries, stopWords: result.meta.stopWords ?? [], stopPhrases: result.meta.stopPhrases ?? [] }),
+      });
+      const data = await response.json() as AnalysisResult & { error?: string };
+      if (!response.ok) throw new Error(data.error || "Не удалось проверить HTML");
+      setPreviousSummary(previous); setResult(data); setAnalysisKeys(data.meta.queries.join("\n"));
+      setStopWords(words); setStopPhrases(phrases); saveReport(data, words, phrases);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Не удалось проверить HTML"); }
     finally { setLoading(false); }
   };
 
@@ -893,7 +974,7 @@ export default function AnalyzerPage() {
       selectLanguage(result.meta.language || "auto");
     }
     setActiveZone("all"); setTermFilter("Все"); setTermPage(1); setChartLimit(CHART_PAGE_SIZE); setNgramZone("all"); setNgramPage(1); setCloudZone("all");
-    setResult(null); setError(""); sessionStorage.removeItem(REPORT_STORAGE_KEY); sessionStorage.removeItem(LEGACY_REPORT_STORAGE_KEY);
+    setResult(null); setPreviousSummary(null); setDraftHtml(""); setError(""); sessionStorage.removeItem(REPORT_STORAGE_KEY); sessionStorage.removeItem(LEGACY_REPORT_STORAGE_KEY);
     requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "smooth" }));
   };
 
@@ -961,6 +1042,13 @@ export default function AnalyzerPage() {
     </header>
 
     <div className={styles.shell}>
+      <section className={styles.card} aria-label="Сохранённый корпус">
+        <label className={styles.field}><span>Импорт корпуса JSON (без XMLRiver)</span>
+          <input type="file" accept=".json,application/json" disabled={loading} onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void importSnapshot(file); }} />
+          <small>Выберите ранее экспортированный файл bar-snapshot.json.</small>
+        </label>
+        {result && <button className={styles.exportButton} type="button" onClick={exportSnapshot} disabled={loading || !snapshotIsCurrent}>Скачать Snapshot JSON</button>}
+      </section>
       {!result && <>
         <section className={styles.intro}><span className={styles.eyebrow}>Мультиязычный семантический анализ</span><h1>Сравните страницу с реальными конкурентами из поиска</h1><p>Запрос выдачи определяет конкурентов. Ключи анализа и списки исключений можно менять после расчёта — повторно искать и загружать страницы не потребуется.</p></section>
         <form className={styles.form} onSubmit={submit}>
@@ -1020,6 +1108,20 @@ export default function AnalyzerPage() {
           <button className={styles.recalculateButton} type="button" title="Применить новые ключи и стоп-термы к уже загруженному корпусу без повторного парсинга" onClick={recalculate} disabled={loading || !snapshotIsCurrent || !currentKeys.length}>{loading ? "Пересчитываем…" : "Пересчитать отчёт"}</button>
         </section>
 
+        <section className={styles.keyEditor} aria-label="Проверка чернового HTML">
+          <div className={styles.keyEditorCopy}><h2>Заменить HTML своей страницы</h2><p>Загрузите полный итоговый HTML с Title и body. Конкуренты, язык, применённые ключи и стоп-термы остаются прежними. HTML не публикуется; используется только аналитический парсер.</p></div>
+          <label className={styles.field}><span>HTML-файл</span><input type="file" accept=".html,.htm,text/html" disabled={loading} onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void loadDraftHtml(file); }} /></label>
+          <label className={styles.field}><span>Полный HTML страницы</span><textarea className={styles.textarea} value={draftHtml} maxLength={2_000_000} disabled={loading} onChange={event => setDraftHtml(event.target.value)} placeholder="Вставьте полный HTML документа" /></label>
+          <button className={styles.recalculateButton} type="button" onClick={analyzeDraft} disabled={loading || !snapshotIsCurrent || !draftHtml.trim()}>Проверить HTML без XMLRiver</button>
+          {previousSummary && <div aria-label="Сравнение с предыдущим отчётом">
+            <h3>До / после (последняя проверка)</h3>
+            <p>TF-IDF: {percent(previousSummary.keyTfidfScore)} → {percent(result.summary.keyTfidfScore)}</p>
+            <p>Охват: {percent(previousSummary.weightedCoverage)} → {percent(result.summary.weightedCoverage)}</p>
+            <p>Плотность: {percent(previousSummary.weightedDensity)} → {percent(result.summary.weightedDensity)}</p>
+            <p>Объём: {integer.format(previousSummary.ownWords)} → {integer.format(result.summary.ownWords)} слов</p>
+          </div>}
+        </section>
+
         {!snapshotIsCurrent && <div className={styles.legacySnapshot} role="alert"><div><strong>Сохранённый корпус нужно обновить</strong><p>Этот отчёт можно просматривать, но пересчёт требует актуальный snapshot v5.</p></div><button type="button" onClick={refreshCompetitors}>Обновить конкурентов</button></div>}
         {loading && <div className={styles.loading} role="status"><span className={styles.spinner} /><div><strong>Обновляем отчёт</strong><span>{loadingText}</span></div></div>}
         {error && <div className={styles.error} role="alert">{error}</div>}
@@ -1046,7 +1148,7 @@ export default function AnalyzerPage() {
         </div>
 
         <section className={styles.reportSection}>
-          <div className={styles.sectionHead}><div><span className={styles.sectionIndex}>01</span><div className={styles.titleWithHelp}><h2>Леммы и важность</h2><HelpTip text="Здесь словоформы объединены в леммы, чтобы сравнивать смысловые термы, а не отдельные окончания." /></div><p><b>Важность — оценка 0–100.</b> Она учитывает TF-IDF, число документов с леммой и подтверждение в ключах и заголовках. Точные коэффициенты не показываются.</p></div><button className={styles.download} type="button" title="Скачать текущую таблицу лемм со всеми строками и выбранной зоной" onClick={() => downloadCsv("terms.csv", sortedTerms.map((row) => ({ Лемма: row.term, Словоформы: row.forms.join(", "), Зона: ZONES.find((item) => item.key === activeZone)?.label, "Входит в ключ": row.keywordHit ? "Да" : "Нет", Документы: countUp(row.sites), "У нас": countUp(row.ownCount), Ориентир: countUp(row.medianCount), Q25: countUp(row.q25), Q75: countUp(row.q75), Важность: row.importance, Действие: row.status })))}>Скачать CSV</button></div>
+          <div className={styles.sectionHead}><div><span className={styles.sectionIndex}>01</span><div className={styles.titleWithHelp}><h2>Леммы и важность</h2><HelpTip text="Здесь словоформы объединены в леммы, чтобы сравнивать смысловые термы, а не отдельные окончания." /></div><p><b>Важность — оценка 0–100.</b> Она учитывает TF-IDF, число документов с леммой и подтверждение в ключах и заголовках. Точные коэффициенты не показываются.</p></div><button className={styles.download} type="button" title="Скачать все леммы выбранной зоны независимо от фильтров" onClick={() => downloadCsv("terms.csv", TERM_CSV_COLUMNS, zoneTerms.map((row) => ({ Лемма: row.term, Словоформы: row.forms.join(", "), Зона: ZONES.find((item) => item.key === activeZone)?.label, "Входит в ключ": row.keywordHit ? "Да" : "Нет", Документы: countUp(row.sites), "У нас": countUp(row.ownCount), Ориентир: countUp(row.medianCount), Q25: countUp(row.q25), Q75: countUp(row.q75), Важность: row.importance, Действие: row.status })))}>Скачать CSV</button></div>
           <div className={styles.zoneTabs} role="tablist" aria-label="Зона анализа лемм">{ZONES.map((zone) => <button key={zone.key} type="button" role="tab" aria-selected={activeZone === zone.key} className={activeZone === zone.key ? styles.activeZone : ""} title={zone.hint} onClick={() => selectZone(zone.key)}>{zone.label}</button>)}</div>
           <div className={styles.comparisonTop}>
             <div><h3>Сравнение вхождений по леммам</h3><p>{ZONES.find((item) => item.key === activeZone)?.hint} · абсолютные целые вхождения · единая шкала от нуля</p></div>
@@ -1094,7 +1196,7 @@ export default function AnalyzerPage() {
         </section>
 
         <section className={styles.reportSection}>
-          <div className={styles.sectionHead}><div><span className={styles.sectionIndex}>03</span><div className={styles.titleWithHelp}><h2>N-граммы и связь с ключами</h2><HelpTip text="N-граммы — устойчивые фразы из нескольких слов, найденные на страницах корпуса." /></div><p><b>Важность — оценка 0–100.</b> Сначала учитываются распространённость фразы у конкурентов и смысловая связь с ключами, затем — подтверждение в ключе и Title/H1–H6. Точные коэффициенты не показываются. Модель связи: <b>{result.meta.phraseSimilarityMethod || "локальный резервный алгоритм"}</b>.</p></div><button className={styles.download} type="button" title="Скачать текущую таблицу N-грамм со всеми строками и выбранной зоной" onClick={() => downloadCsv("ngrams.csv", sortedNgrams.map((row) => ({ Фраза: row.phrase, Варианты: row.forms.join(", "), "Вложенные фразы": (row.nestedChildren ?? []).map((child) => child.phrase).join(", "), Зона: ZONES.find((item) => item.key === ngramZone)?.label, "Попадание в ключ": ngramKeyMark(row, currentKeys) || "—", Документы: countUp(row.sites), "У нас": countUp(row.ownCount), Ориентир: countUp(row.medianCount), Q25: countUp(row.q25), Q75: countUp(row.q75), Важность: row.importance, Действие: row.status })))}>Скачать CSV</button></div>
+          <div className={styles.sectionHead}><div><span className={styles.sectionIndex}>03</span><div className={styles.titleWithHelp}><h2>N-граммы и связь с ключами</h2><HelpTip text="N-граммы — устойчивые фразы из нескольких слов, найденные на страницах корпуса." /></div><p><b>Важность — оценка 0–100.</b> Сначала учитываются распространённость фразы у конкурентов и смысловая связь с ключами, затем — подтверждение в ключе и Title/H1–H6. Точные коэффициенты не показываются. Модель связи: <b>{result.meta.phraseSimilarityMethod || "локальный резервный алгоритм"}</b>.</p></div><button className={styles.download} type="button" title="Скачать все N-граммы выбранной зоны независимо от фильтров" onClick={() => downloadCsv("ngrams.csv", NGRAM_CSV_COLUMNS, zoneNgrams.map((row) => ({ Фраза: row.phrase, Варианты: row.forms.join(", "), "Вложенные фразы": (row.nestedChildren ?? []).map((child) => child.phrase).join(", "), Зона: ZONES.find((item) => item.key === ngramZone)?.label, "Попадание в ключ": ngramKeyMark(row, currentKeys) || "—", Документы: countUp(row.sites), "У нас": countUp(row.ownCount), Ориентир: countUp(row.medianCount), Q25: countUp(row.q25), Q75: countUp(row.q75), Важность: row.importance, Действие: row.status })))}>Скачать CSV</button></div>
           <div className={styles.zoneTabs} role="tablist" aria-label="Зона анализа N-грамм">{ZONES.map((zone) => <button key={zone.key} type="button" role="tab" aria-selected={ngramZone === zone.key} className={ngramZone === zone.key ? styles.activeZone : ""} title={zone.hint} onClick={() => { setNgramZone(zone.key); setNgramPage(1); }}>{zone.label}</button>)}</div>
           <div className={styles.tableTools}><FilterButtons value={ngramFilter} onChange={(value) => { setNgramFilter(value); setNgramPage(1); }} /><input className={styles.search} title="Фильтровать таблицу по фразе, её варианту или входному ключу" value={ngramSearch} onChange={(event) => { setNgramSearch(event.target.value); setNgramPage(1); }} placeholder="Фраза или входной ключ" aria-label="Поиск по N-граммам" /></div>
           <div className={styles.tableWrap}><table className={styles.table}>
@@ -1117,7 +1219,7 @@ export default function AnalyzerPage() {
         </section>
 
         <section className={`${styles.reportSection} ${styles.briefSection}`} aria-labelledby="page-brief-heading">
-          <div className={styles.sectionHead}><div><span className={styles.sectionIndex}>06</span><div className={styles.titleWithHelp}><h2 id="page-brief-heading">ТЗ для страницы</h2><HelpTip text="Готовый список правок можно вставить в редактор, задачу или передать другому агенту." /></div><p>Готовый Markdown сгруппирован по HTML-зонам. В каждой зоне сначала идут фразы, затем отдельные леммы; строки в рекомендуемом диапазоне не добавляются.</p></div><button className={styles.copyBrief} type="button" title="Скопировать всё ТЗ в формате Markdown" onClick={() => void copyPageBrief()} aria-live="polite">{briefCopied ? "Скопировано ✓" : "Копировать MD"}</button><button className={styles.copyBrief} type="button" title="Передать ТЗ и текстовый ввод в AI SEO Editor" onClick={openSeoEditor}>Передать в редактор →</button></div>
+          <div className={styles.sectionHead}><div><span className={styles.sectionIndex}>06</span><div className={styles.titleWithHelp}><h2 id="page-brief-heading">ТЗ для страницы</h2><HelpTip text="Готовый список правок можно вставить в редактор, задачу или передать другому агенту." /></div><p>Готовый Markdown сгруппирован по HTML-зонам. В каждой зоне сначала идут фразы, затем отдельные леммы; строки в рекомендуемом диапазоне не добавляются.</p></div><button className={styles.copyBrief} type="button" title="Скопировать всё ТЗ в формате Markdown" onClick={() => void copyPageBrief()} aria-live="polite">{briefCopied ? "Скопировано ✓" : "Копировать MD"}</button><button className={styles.copyBrief} type="button" onClick={() => downloadReportFile("bar-brief.md", pageBrief, "text/markdown;charset=utf-8")}>Скачать ТЗ (MD)</button><button className={styles.copyBrief} type="button" title="Передать ТЗ и текстовый ввод в AI SEO Editor" onClick={openSeoEditor}>Передать в редактор →</button></div>
           <pre className={styles.briefMarkdown}><code>{pageBrief}</code></pre>
         </section>
 
