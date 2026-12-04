@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { reportCsv, TERM_CSV_COLUMNS, NGRAM_CSV_COLUMNS } from "../lib/report-csv.ts";
 import {
   XMLRIVER_REGION_CATALOG_VERSION,
   XMLRIVER_REGION_SOURCES,
@@ -307,4 +308,14 @@ test("configured Firecrawl is an automatic sequential fallback, rejects bad stub
     if (previousKey === undefined) delete process.env.FIRECRAWL;
     else process.env.FIRECRAWL = previousKey;
   }
+});
+
+
+test("CSV export includes stable headers for an empty report zone and escapes fields", () => {
+  const empty = reportCsv(NGRAM_CSV_COLUMNS, []);
+  assert.equal(empty, "\ufeff" + NGRAM_CSV_COLUMNS.map(column => '"' + column + '"').join(";"));
+  const csv = reportCsv(TERM_CSV_COLUMNS, [{ Лемма: 'аренда; "авто"', "У нас": 0 }]);
+  assert.equal(csv.split("\r\n").length, 2);
+  assert.ok(csv.includes('"аренда; ""авто"""'));
+  assert.ok(csv.includes('"0"'));
 });

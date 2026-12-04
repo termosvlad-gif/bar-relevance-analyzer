@@ -10,6 +10,7 @@ import {
 import { CLOUD_LAYOUT_HEIGHT, CLOUD_LAYOUT_WIDTH, packCloudWords } from "@/lib/cloud-layout";
 import { LANGUAGE_OPTIONS, languageCapability } from "@/lib/language-support";
 import type { XmlRiverRegion } from "@/lib/xmlriver-regions";
+import { NGRAM_CSV_COLUMNS, TERM_CSV_COLUMNS, reportCsv } from "@/lib/report-csv";
 import styles from "./analyzer.module.css";
 
 type InputMode = "url" | "text";
@@ -585,17 +586,17 @@ function StopFields({
   </div>;
 }
 
-function downloadCsv(name: string, rows: Record<string, unknown>[]) {
-  if (!rows.length) return;
-  const keys = Object.keys(rows[0]);
-  const escape = (value: unknown) => `"${String(value ?? "").replaceAll('"', '""')}"`;
-  const csv = [keys.map(escape).join(";"), ...rows.map((row) => keys.map((key) => escape(row[key])).join(";"))].join("\n");
-  const url = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" }));
+function downloadReportFile(name: string, contents: string, type: string) {
+  const url = URL.createObjectURL(new Blob([contents], { type }));
   const link = document.createElement("a");
   link.href = url;
   link.download = name;
   link.click();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function downloadCsv(name: string, columns: readonly string[], rows: Record<string, unknown>[]) {
+  downloadReportFile(name, reportCsv(columns, rows), "text/csv;charset=utf-8");
 }
 
 function Status({ value }: { value: StatusValue }) {
@@ -1147,7 +1148,7 @@ export default function AnalyzerPage() {
         </div>
 
         <section className={styles.reportSection}>
-          <div className={styles.sectionHead}><div><span className={styles.sectionIndex}>01</span><div className={styles.titleWithHelp}><h2>Леммы и важность</h2><HelpTip text="Здесь словоформы объединены в леммы, чтобы сравнивать смысловые термы, а не отдельные окончания." /></div><p><b>Важность — оценка 0–100.</b> Она учитывает TF-IDF, число документов с леммой и подтверждение в ключах и заголовках. Точные коэффициенты не показываются.</p></div><button className={styles.download} type="button" title="Скачать текущую таблицу лемм со всеми строками и выбранной зоной" onClick={() => downloadCsv("terms.csv", sortedTerms.map((row) => ({ Лемма: row.term, Словоформы: row.forms.join(", "), Зона: ZONES.find((item) => item.key === activeZone)?.label, "Входит в ключ": row.keywordHit ? "Да" : "Нет", Документы: countUp(row.sites), "У нас": countUp(row.ownCount), Ориентир: countUp(row.medianCount), Q25: countUp(row.q25), Q75: countUp(row.q75), Важность: row.importance, Действие: row.status })))}>Скачать CSV</button></div>
+          <div className={styles.sectionHead}><div><span className={styles.sectionIndex}>01</span><div className={styles.titleWithHelp}><h2>Леммы и важность</h2><HelpTip text="Здесь словоформы объединены в леммы, чтобы сравнивать смысловые термы, а не отдельные окончания." /></div><p><b>Важность — оценка 0–100.</b> Она учитывает TF-IDF, число документов с леммой и подтверждение в ключах и заголовках. Точные коэффициенты не показываются.</p></div><button className={styles.download} type="button" title="Скачать все леммы выбранной зоны независимо от фильтров" onClick={() => downloadCsv("terms.csv", TERM_CSV_COLUMNS, zoneTerms.map((row) => ({ Лемма: row.term, Словоформы: row.forms.join(", "), Зона: ZONES.find((item) => item.key === activeZone)?.label, "Входит в ключ": row.keywordHit ? "Да" : "Нет", Документы: countUp(row.sites), "У нас": countUp(row.ownCount), Ориентир: countUp(row.medianCount), Q25: countUp(row.q25), Q75: countUp(row.q75), Важность: row.importance, Действие: row.status })))}>Скачать CSV</button></div>
           <div className={styles.zoneTabs} role="tablist" aria-label="Зона анализа лемм">{ZONES.map((zone) => <button key={zone.key} type="button" role="tab" aria-selected={activeZone === zone.key} className={activeZone === zone.key ? styles.activeZone : ""} title={zone.hint} onClick={() => selectZone(zone.key)}>{zone.label}</button>)}</div>
           <div className={styles.comparisonTop}>
             <div><h3>Сравнение вхождений по леммам</h3><p>{ZONES.find((item) => item.key === activeZone)?.hint} · абсолютные целые вхождения · единая шкала от нуля</p></div>
@@ -1195,7 +1196,7 @@ export default function AnalyzerPage() {
         </section>
 
         <section className={styles.reportSection}>
-          <div className={styles.sectionHead}><div><span className={styles.sectionIndex}>03</span><div className={styles.titleWithHelp}><h2>N-граммы и связь с ключами</h2><HelpTip text="N-граммы — устойчивые фразы из нескольких слов, найденные на страницах корпуса." /></div><p><b>Важность — оценка 0–100.</b> Сначала учитываются распространённость фразы у конкурентов и смысловая связь с ключами, затем — подтверждение в ключе и Title/H1–H6. Точные коэффициенты не показываются. Модель связи: <b>{result.meta.phraseSimilarityMethod || "локальный резервный алгоритм"}</b>.</p></div><button className={styles.download} type="button" title="Скачать текущую таблицу N-грамм со всеми строками и выбранной зоной" onClick={() => downloadCsv("ngrams.csv", sortedNgrams.map((row) => ({ Фраза: row.phrase, Варианты: row.forms.join(", "), "Вложенные фразы": (row.nestedChildren ?? []).map((child) => child.phrase).join(", "), Зона: ZONES.find((item) => item.key === ngramZone)?.label, "Попадание в ключ": ngramKeyMark(row, currentKeys) || "—", Документы: countUp(row.sites), "У нас": countUp(row.ownCount), Ориентир: countUp(row.medianCount), Q25: countUp(row.q25), Q75: countUp(row.q75), Важность: row.importance, Действие: row.status })))}>Скачать CSV</button></div>
+          <div className={styles.sectionHead}><div><span className={styles.sectionIndex}>03</span><div className={styles.titleWithHelp}><h2>N-граммы и связь с ключами</h2><HelpTip text="N-граммы — устойчивые фразы из нескольких слов, найденные на страницах корпуса." /></div><p><b>Важность — оценка 0–100.</b> Сначала учитываются распространённость фразы у конкурентов и смысловая связь с ключами, затем — подтверждение в ключе и Title/H1–H6. Точные коэффициенты не показываются. Модель связи: <b>{result.meta.phraseSimilarityMethod || "локальный резервный алгоритм"}</b>.</p></div><button className={styles.download} type="button" title="Скачать все N-граммы выбранной зоны независимо от фильтров" onClick={() => downloadCsv("ngrams.csv", NGRAM_CSV_COLUMNS, zoneNgrams.map((row) => ({ Фраза: row.phrase, Варианты: row.forms.join(", "), "Вложенные фразы": (row.nestedChildren ?? []).map((child) => child.phrase).join(", "), Зона: ZONES.find((item) => item.key === ngramZone)?.label, "Попадание в ключ": ngramKeyMark(row, currentKeys) || "—", Документы: countUp(row.sites), "У нас": countUp(row.ownCount), Ориентир: countUp(row.medianCount), Q25: countUp(row.q25), Q75: countUp(row.q75), Важность: row.importance, Действие: row.status })))}>Скачать CSV</button></div>
           <div className={styles.zoneTabs} role="tablist" aria-label="Зона анализа N-грамм">{ZONES.map((zone) => <button key={zone.key} type="button" role="tab" aria-selected={ngramZone === zone.key} className={ngramZone === zone.key ? styles.activeZone : ""} title={zone.hint} onClick={() => { setNgramZone(zone.key); setNgramPage(1); }}>{zone.label}</button>)}</div>
           <div className={styles.tableTools}><FilterButtons value={ngramFilter} onChange={(value) => { setNgramFilter(value); setNgramPage(1); }} /><input className={styles.search} title="Фильтровать таблицу по фразе, её варианту или входному ключу" value={ngramSearch} onChange={(event) => { setNgramSearch(event.target.value); setNgramPage(1); }} placeholder="Фраза или входной ключ" aria-label="Поиск по N-граммам" /></div>
           <div className={styles.tableWrap}><table className={styles.table}>
@@ -1218,7 +1219,7 @@ export default function AnalyzerPage() {
         </section>
 
         <section className={`${styles.reportSection} ${styles.briefSection}`} aria-labelledby="page-brief-heading">
-          <div className={styles.sectionHead}><div><span className={styles.sectionIndex}>06</span><div className={styles.titleWithHelp}><h2 id="page-brief-heading">ТЗ для страницы</h2><HelpTip text="Готовый список правок можно вставить в редактор, задачу или передать другому агенту." /></div><p>Готовый Markdown сгруппирован по HTML-зонам. В каждой зоне сначала идут фразы, затем отдельные леммы; строки в рекомендуемом диапазоне не добавляются.</p></div><button className={styles.copyBrief} type="button" title="Скопировать всё ТЗ в формате Markdown" onClick={() => void copyPageBrief()} aria-live="polite">{briefCopied ? "Скопировано ✓" : "Копировать MD"}</button><button className={styles.copyBrief} type="button" title="Передать ТЗ и текстовый ввод в AI SEO Editor" onClick={openSeoEditor}>Передать в редактор →</button></div>
+          <div className={styles.sectionHead}><div><span className={styles.sectionIndex}>06</span><div className={styles.titleWithHelp}><h2 id="page-brief-heading">ТЗ для страницы</h2><HelpTip text="Готовый список правок можно вставить в редактор, задачу или передать другому агенту." /></div><p>Готовый Markdown сгруппирован по HTML-зонам. В каждой зоне сначала идут фразы, затем отдельные леммы; строки в рекомендуемом диапазоне не добавляются.</p></div><button className={styles.copyBrief} type="button" title="Скопировать всё ТЗ в формате Markdown" onClick={() => void copyPageBrief()} aria-live="polite">{briefCopied ? "Скопировано ✓" : "Копировать MD"}</button><button className={styles.copyBrief} type="button" onClick={() => downloadReportFile("bar-brief.md", pageBrief, "text/markdown;charset=utf-8")}>Скачать ТЗ (MD)</button><button className={styles.copyBrief} type="button" title="Передать ТЗ и текстовый ввод в AI SEO Editor" onClick={openSeoEditor}>Передать в редактор →</button></div>
           <pre className={styles.briefMarkdown}><code>{pageBrief}</code></pre>
         </section>
 
