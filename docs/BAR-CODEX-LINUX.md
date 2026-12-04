@@ -34,3 +34,19 @@ Use the actual competitor HTML for commercial review and the saved baseline for 
 ## Gates
 
 Synthetic integration tests are not evidence of live XMLRiver, actual Codex authentication or production-page readiness. The audited lock is pinned; a successful real end-to-end run and final regression checks are still required before release.
+
+## Dot / managed cloud with no direct DNS
+
+Do not weaken the direct network security controls or work around environment restrictions. Use the platform's supported public HTTPS/file acquisition mechanism, if allowed, and review actual complete UTF-8 HTML documents before import. Save them privately, not in GitHub.
+
+For a free pilot, prepare a manifest in the same private directory as the HTML files:
+```json
+{"format":"bar-local-html-v1","selection":"manual","queries":["аренда авто в анталии"],"own":{"url":"https://arenda-avto-turciya.ru/city/antalya/","name":"АвтоТурция","file":"own.html"},"competitors":[{"url":"https://competitor-1.example/page","name":"Example 1","file":"competitor-1.html"},{"url":"https://competitor-2.example/page","name":"Example 2","file":"competitor-2.html"},{"url":"https://competitor-3.example/page","name":"Example 3","file":"competitor-3.html"}]}
+```
+Replace example URLs with actual reviewed commercial pages. Use 3–10 competitors, full documents, UTF-8, no symlinks, no fragments or snippets. URLs are identifiers, never fetched by the importer.
+
+```sh
+node --experimental-strip-types scripts/bar-import-html.mjs /private/manifest.json /private/new-output
+```
+
+Check provenance.json, baseline/snapshot.json, baseline/summary.json, baseline/bar-brief.md and html-archive. Keep provenance.json with all subsequent reports. Manual corpus does not establish actual Yandex ranks; legacy report engine may default to yandex, while region is explicitly marked as manual. Do not claim a validated SERP baseline or authorize publication from this pilot. No XMLRiver/Firecrawl requests or model API calls are made by import. Only after a free real-page pilot and safe credential mechanism are verified, review separately whether a genuine XMLRiver analysis is feasible.
