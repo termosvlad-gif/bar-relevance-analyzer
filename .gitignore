@@ -66,3 +66,7 @@ services/**/results/
 # local preview logs
 dev-output.log
 dev-error.log
+
+# Local BAR Headless reports (never commit real corpora)
+/reports/
+/headless-demo/

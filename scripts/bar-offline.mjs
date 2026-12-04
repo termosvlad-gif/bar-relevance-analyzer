@@ -48,7 +48,7 @@ export async function exportOffline(result, directory) {
 async function main() {
   const [input, output, html] = process.argv.slice(2);
   if (!input || !output) throw new Error("Usage: node --experimental-strip-types scripts/bar-offline.mjs input.json output-dir [draft.html]");
-  const payload = JSON.parse(await readFile(input, "utf8"));
+  const payload = JSON.parse((await readFile(input, "utf8")).replace(/^\uFEFF/u, ""));
   if (html) payload.ownHtml = await readFile(html, "utf8");
   const result = await analyzeOffline(payload);
   await exportOffline(result, output);

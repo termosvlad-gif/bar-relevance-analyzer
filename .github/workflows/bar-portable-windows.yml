@@ -1,0 +1,87 @@
+name: BAR portable Windows (experimental)
+
+on:
+  push:
+    branches: [bar-seo-headless]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bar-portable-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    if: github.ref == 'refs/heads/bar-seo-headless'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.13.0
+          cache: npm
+      - name: Install and build
+        shell: pwsh
+        run: |
+          npm.cmd ci
+          if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
+          npm.cmd run build
+          if ($LASTEXITCODE -ne 0) { throw 'build failed' }
+      - name: Prepare source backup and standalone Windows package
+        shell: pwsh
+        run: |
+          $root = $env:RUNNER_TEMP
+          $source = Join-Path $root 'BAR-Headless-source.zip'
+          $stage = Join-Path $root 'BAR-Headless-stage'
+          git archive --format=zip --output=$source HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'source archive failed' }
+          Expand-Archive -LiteralPath $source -DestinationPath $stage
+          foreach ($folder in @('dist','node_modules')) {
+            robocopy (Join-Path $pwd $folder) (Join-Path $stage $folder) /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP
+            if ($LASTEXITCODE -ge 8) { throw "Copy failed: $folder" }
+          }
+          $runtime = Join-Path $stage 'runtime'
+          New-Item -ItemType Directory -Path $runtime | Out-Null
+          $node = (Get-Command node.exe).Source
+          Copy-Item -LiteralPath $node -Destination (Join-Path $runtime 'node.exe')
+          Copy-Item -LiteralPath (Join-Path (Split-Path $node) 'LICENSE') -Destination (Join-Path $runtime 'LICENSE')
+          $zip = Join-Path $root 'BAR-Headless-Windows-x64-experimental.zip'
+          tar.exe -a -cf $zip -C $stage .
+          if ($LASTEXITCODE -ne 0) { throw 'portable archive failed' }
+      - name: Verify unpacked portable build and Windows launcher
+        shell: pwsh
+        run: |
+          $root = $env:RUNNER_TEMP
+          $unpacked = Join-Path $root 'BAR unpacked test'
+          New-Item -ItemType Directory -Path $unpacked | Out-Null
+          tar.exe -xf (Join-Path $root 'BAR-Headless-Windows-x64-experimental.zip') -C $unpacked
+          if ($LASTEXITCODE -ne 0) { throw 'unpack failed' }
+          Push-Location $unpacked
+          try {
+            $demo = Join-Path $root 'BAR synthetic reports'
+            & '.\runtime\node.exe' --experimental-strip-types scripts/bar-offline-smoke.mjs $demo
+            if ($LASTEXITCODE -ne 0) { throw 'portable smoke failed' }
+            & '.\START-BAR.bat' (Join-Path $demo 'after\snapshot.json')
+            if ($LASTEXITCODE -ne 0) { throw 'launcher failed' }
+            $generated = Get-ChildItem reports -Directory
+            if ($generated.Count -ne 1) { throw 'expected exactly one local report' }
+            foreach ($name in @('summary.json','snapshot.json','report.json','terms.csv','ngrams.csv','bar-brief.md')) {
+              if (!(Test-Path (Join-Path $generated.FullName $name))) { throw "Missing: $name" }
+            }
+            $expected = Get-Content (Join-Path $demo 'after\summary.json') -Raw | ConvertFrom-Json
+            $actual = Get-Content (Join-Path $generated.FullName 'summary.json') -Raw | ConvertFrom-Json
+            if ($expected.snapshotId -ne $actual.snapshotId -or ($expected.summary | ConvertTo-Json -Compress) -ne ($actual.summary | ConvertTo-Json -Compress)) { throw 'snapshot restore mismatch' }
+          } finally { Pop-Location }
+      - name: Upload tested portable archives
+        uses: actions/upload-artifact@v4
+        with:
+          name: BAR-Headless-Windows-experimental
+          path: |
+            ${{ runner.temp }}/BAR-Headless-source.zip
+            ${{ runner.temp }}/BAR-Headless-Windows-x64-experimental.zip
+          retention-days: 14
