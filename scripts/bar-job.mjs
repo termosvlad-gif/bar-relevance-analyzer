@@ -2,6 +2,7 @@ import { mkdir,readFile,writeFile,rename,rm,stat } from "node:fs/promises";
 import { resolve,join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
+import { codexProvider } from "./bar-codex-provider.mjs";
 import { initChatSession,getChatSession,submitChatResponse,validateChatResponse } from "./bar-chat-session.mjs";
 
 const json=async path=>JSON.parse((await readFile(path,"utf8")).replace(/^\uFEFF/u,""));
@@ -69,15 +70,20 @@ async function main(){
     const current=await getChatSession(dir);
     console.log(JSON.stringify({status:current.status,reportDirectory:current.dir},null,2));return;
   }
-  let providerPath;
-  if(mode==="run"&&args.length===5&&args[3]==="--provider"){
-    const [base,source,policy]=args;providerPath=args[4];
-    if(!await exists(resolve(providerPath)))throw new Error("Editor script not found");
+  const providerArgs=mode==="run"?args.slice(3):args;
+  let provider;
+  if(providerArgs.length===2&&providerArgs[0]==="--provider"){
+    if(!await exists(resolve(providerArgs[1])))throw new Error("Editor script not found");
+    provider=localProvider(providerArgs[1]);
+  }else if(providerArgs.length===5&&providerArgs[0]==="--codex"&&providerArgs[2]==="--allow-chatgpt-usage"&&providerArgs[3]==="--max-editor-calls"){
+    provider=codexProvider({executable:providerArgs[1],allowChatgptUsage:true,maxCalls:Number(providerArgs[4])});
+    if(!await exists(providerArgs[1]))throw new Error("Codex executable not found");
+  }else throw new Error("Choose --provider trusted-editor.mjs or --codex ABSOLUTE_EXECUTABLE --allow-chatgpt-usage --max-editor-calls 1");
+  if(mode==="run"){
+    const [base,source,policy]=args;
     await initChatSession(dir,await json(base),await readFile(source,"utf8"),await json(policy));
-  }else if(mode==="resume"&&args.length===2&&args[0]==="--provider"){providerPath=args[1];}
-  else throw new Error("Invalid arguments");
-  if(!await exists(resolve(providerPath)))throw new Error("Editor script not found");
-  const result=await runJob(dir,localProvider(providerPath));
+  }
+  const result=await runJob(dir,provider);
   console.log(JSON.stringify(result,null,2));
   if(result.state!=="completed")process.exitCode=2;
 }
