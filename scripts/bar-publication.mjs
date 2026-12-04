@@ -2,6 +2,7 @@ import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { analyzeOffline, exportOffline } from "./bar-offline.mjs";
+import { snapshotCount } from "./bar-snapshot-count.mjs";
 import { ZONES, countUp, termsForZone, ngramsForZone } from "../lib/report-view.ts";
 
 const zones = new Set(["h1","text","headings","anchors"]);
@@ -65,15 +66,13 @@ export function publicationCompliance(plan,result,exclusions=[]) {
         row.id!==JSON.stringify([row.zone,row.kind,row.key])||seen.has(row.id)||
         ![row.min,row.max].every(x=>Number.isSafeInteger(x)&&x>=0)||row.max<row.min) throw new Error("Invalid applicable recommendation");
     seen.add(row.id);
-    const zone=result.snapshot.own.zones[row.zone];
-    const counts=new Map(row.kind==="lemma"?zone.termCounts:zone.ngramCounts);
-    const current=countUp(counts.get(row.key)??0);
+    const current=snapshotCount(result,row.zone,row.kind,row.key);
     const reason=reasons.get(row.id)??null;
-    return {...row,current,editorialExclusion:reason,fulfilled:current>=row.min&&current<=row.max};
+    return {...row,current,editorialExclusion:reason,fulfilled:current!==null&&current>=row.min&&current<=row.max};
   });
   const included=rows.filter(row=>!row.editorialExclusion), fulfilled=included.filter(row=>row.fulfilled).length;
   return {format:"bar-publication-compliance-v1",snapshotId:plan.snapshotId,platform:plan.platform,
-    totalBaseline:rows.length,applicable:included.length,fulfilled,editorialExcluded:rows.length-included.length,
+    totalBaseline:rows.length,applicable:included.length,fulfilled,unknown:included.filter(row=>row.current===null).length,editorialExcluded:rows.length-included.length,
     platformExcluded:plan.excluded?.length??0,percent:included.length?Math.round(10000*fulfilled/included.length)/100:null,
     rows,note:"Выполнение фиксированного применимого ТЗ первого черновика. Общие метрики БАР не пересчитываются по новой формуле. Не подтверждает качество или готовность к публикации."};
 }
@@ -100,7 +99,7 @@ async function main(){
   await save("snapshot.json",{...saved,publication:publicationProfile(platform)});
   await save("publication-plan.json",baseline);
   await save("publication-compliance.json",compliance);
-  await writeFile(join(output,"article-analysis.html"),ownHtml,"utf8");
+  await writeFile(join(output,"article-analysis.html.txt"),ownHtml,"utf8");
   console.log("Publication report saved; no publication or external requests");
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) await main();

@@ -18,6 +18,7 @@ test("publication uses article only and excludes aggregate and platform title fr
   assert.deepEqual(first.snapshot.competitors,revised.snapshot.competitors);
   const result=publicationCompliance(plan,revised);
   assert.equal(result.applicable,plan.applicable.length);
+  assert.equal(result.unknown,0);
   assert.ok(result.percent>=0&&result.percent<=100);
   const row=plan.applicable[0];
   const filtered=publicationCompliance(plan,revised,[{id:row.id,reason:"Редакционно неприменимо"}]);
