@@ -5,7 +5,6 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  actions: read
 concurrency:
   group: bar-codex-linux-${{ github.ref }}
   cancel-in-progress: true
@@ -21,19 +20,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22.23.5'
-      - uses: actions/download-artifact@v4
-        with:
-          name: BAR-dependency-candidate
-          run-id: 47342054425
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          path: candidate
-      - name: Verify the previously tested dependency candidate
+      - name: Verify and install pinned dependency files
         run: |
-          echo '6f715bb5f60eda863c730ca1ae1fca0659491858c70a75696dd073e276fd83b2  candidate/package-lock.json' | sha256sum -c -
-          echo 'd408c6cf085cce6058e4b131b80d11302477a0f54a352a0e9665cd6d9ce31cab  candidate/package.json' | sha256sum -c -
-          cp candidate/package.json candidate/package-lock.json .
+          echo '6f715bb5f60eda863c730ca1ae1fca0659491858c70a75696dd073e276fd83b2  package-lock.json' | sha256sum -c -
+          echo 'd408c6cf085cce6058e4b131b80d11302477a0f54a352a0e9665cd6d9ce31cab  package.json' | sha256sum -c -
           npm ci
           node scripts/bar-v3-dependency-check.mjs package-lock.json
+          mkdir candidate
+      - name: Static quality checks
+        run: |
+          npm run typecheck
+          npm run lint
       - name: Build Linux analysis core
         run: npm run build
       - name: Test first-run and existing regression suite
