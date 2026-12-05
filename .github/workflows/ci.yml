@@ -62,6 +62,9 @@ jobs:
       - name: Semantic placement hints
         run: node --test tests/headless-semantic-placement.test.mjs
 
+      - name: Persistent jobs and HTTP gateway
+        run: node --experimental-strip-types --test tests/headless-managed-jobs.test.mjs
+
       - name: Check Python syntax
         run: npm run python:check
 
