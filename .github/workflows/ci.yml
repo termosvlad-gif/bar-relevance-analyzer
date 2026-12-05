@@ -53,6 +53,9 @@ jobs:
       - name: Editorial cycle diagnostics
         run: node --test tests/headless-editorial-diagnostics.test.mjs
 
+      - name: Quantitative semantic planner
+        run: node --experimental-strip-types --test tests/headless-quantitative-plan.test.mjs
+
       - name: Check Python syntax
         run: npm run python:check
 
