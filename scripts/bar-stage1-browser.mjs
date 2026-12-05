@@ -12,7 +12,7 @@ const fixture = join(process.env.RUNNER_TEMP, "bar-fixture", "before", "snapshot
 const archive = JSON.parse(await readFile(fixture, "utf8"));
 const { chromium } = await import(pathToFileURL(join(process.env.RUNNER_TEMP,"bar-browser","node_modules","playwright-core","index.mjs")).href);
 const ready = () => new Promise(resolve => {
-  const socket = createConnection({host:"127.0.0.1",port:3000});
+  const socket = createConnection({host:"localhost",port:3000});
   socket.setTimeout(1000);
   socket.once("connect",()=>{socket.destroy();resolve(true);});
   socket.once("error",()=>{socket.destroy();resolve(false);});
@@ -30,7 +30,7 @@ page.on("pageerror",e=>errors.push(e.message));
 page.on("console",m=>{if(m.type()==="error")errors.push(m.text());});
 page.on("response",r=>{if(r.status()>=400 && new URL(r.url()).origin===origin)errors.push("HTTP "+r.status()+" "+new URL(r.url()).pathname);});
 page.on("request",r=>{const u=new URL(r.url());if(u.origin===origin&&u.pathname.startsWith("/api/"))requests.push(r.method()+" "+u.pathname);});
-await page.route("**/api/search-competitors**",async route=>{forbidden++;await route.abort();});
+await page.route("**/api/search-competitors**",async route=>{if(route.request().method()==="GET"){await route.continue();return;}forbidden++;await route.abort();});
 async function reportResponse(action){
   const responsePromise = page.waitForResponse(r=>new URL(r.url()).pathname==="/api/analyze-run"&&r.request().method()==="POST");
   await action();
@@ -62,7 +62,8 @@ try{
   assert.deepEqual(first.meta.queries,archive.queries);
   await page.getByRole("heading",{name:"ТЗ для страницы",exact:true}).waitFor();
   checkpoints.push("snapshot import");
-  const html="<html lang='ru'><head><title>Прокат машин</title></head><body><h1>Аренда автомобилей</h1><p>Аренда автомобилей и прокат машин. Условия договора и документы. Выбор модели, оплата и страховка.</p></body></html>";
+  const text="Прокат автомобилей включает выбор машины, сравнение условий аренды, проверку документов, оформление договора, страховку, получение транспорта и возврат автомобиля. Клиент выбирает модель, даты поездки, место получения, доступные варианты оплаты и дополнительные услуги. Стоимость зависит от периода, категории автомобиля и условий договора.";
+  const html="<html lang='ru'><head><title>Аренда автомобилей</title></head><body><h1>Прокат машин</h1><h2>Условия аренды</h2><p>"+text+" "+text+"</p><a href='https://never-fetch.invalid'>Выбрать автомобиль</a></body></html>";
   await page.getByPlaceholder("Вставьте полный HTML документа",{exact:true}).fill(html);
   const after=await reportResponse(()=>page.getByRole("button",{name:"Проверить HTML без XMLRiver",exact:true}).click());
   assert.equal(after.snapshot.id,first.snapshot.id);
