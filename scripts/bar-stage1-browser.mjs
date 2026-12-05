@@ -56,7 +56,7 @@ try{
   await query.fill("аренда автомобилей");
   await page.getByPlaceholder("https://example.com/page",{exact:true}).first().fill("https://example.com/test");
   await page.getByText("Ключи для анализа",{exact:true}).locator("..").locator("textarea").fill("аренда автомобилей\nпрокат машин");
-  await page.getByTestId("workspace-status").getByText("Рабочее состояние сохранено в этом браузере",{exact:true}).waitFor();
+  await page.getByTestId("workspace-status").filter({hasText:"Рабочее состояние сохранено в этом браузере"}).waitFor();
   await page.waitForFunction(async () => {
     const db = await new Promise((resolve,reject)=>{const r=indexedDB.open("bar-analyzer-workspace-v1",1);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
     const stored = await new Promise(resolve=>{const r=db.transaction("state").objectStore("state").get("current");r.onsuccess=()=>resolve(r.result);});
@@ -101,7 +101,7 @@ try{
   checkpoints.push("report draft comparison and history persisted");
   await choices.selectOption({index:2});
   await page.getByRole("button",{name:"Восстановить из истории",exact:true}).click();
-  await page.waitForFunction(()=>document.querySelector('textarea[placeholder="Вставьте полный HTML документа"]')?.value==="");
+  await page.getByText("До / после (последняя проверка)",{exact:true}).waitFor({state:"hidden"});
   checkpoints.push("history replay without search");
   const editor=await page.goto(origin+"/editor",{waitUntil:"domcontentloaded",timeout:120000});
   assert.ok(editor?.ok(),"editor HTTP "+editor?.status());

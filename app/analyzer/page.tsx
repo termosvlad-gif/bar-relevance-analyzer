@@ -796,14 +796,14 @@ export default function AnalyzerPage() {
         </label>
         {result && <button className={styles.exportButton} type="button" onClick={exportSnapshot} disabled={loading || !snapshotIsCurrent}>Скачать Snapshot JSON</button>}
       </section>
-      {workspaceReady && !result && <>
+      {!result && <>
         <section className={styles.intro}><span className={styles.eyebrow}>Мультиязычный семантический анализ</span><h1>Сравните страницу с реальными конкурентами из поиска</h1><p>Запрос выдачи определяет конкурентов. Ключи анализа и списки исключений можно менять после расчёта — повторно искать и загружать страницы не потребуется.</p></section>
-        <form className={styles.form} onSubmit={submit}>
+        <form className={styles.form} onSubmit={submit} inert={!workspaceReady}>
           <section className={styles.card}>
             <div className={styles.cardHead}><div><span className={styles.step}>01 · Корпус</span><h2>Запрос для поиска конкурентов</h2></div><span className={styles.subtle}>количество задаёте вы</span></div>
             <aside className={`${styles.integrationCard} ${serverConfigured === false ? styles.integrationRequired : ""}`} aria-label="Подключение XMLRiver">
               <div className={styles.integrationCardHead}>
-                <div><strong>XMLRiver — источник новой выдачи</strong><p>Нужен только для новой выдачи. Сохранённый корпус и проверка HTML работают без ключей XMLRiver.</p></div>
+                <div><strong>XMLRiver — обязательный источник выдачи</strong><p>Нужен только для новой выдачи. Сохранённый корпус и проверка HTML работают без ключей XMLRiver.</p></div>
                 {serverConfigured === false && <a href="https://xmlriver.com/" target="_blank" rel="noreferrer">Подключить XMLRiver ↗</a>}
               </div>
               <p className={`${styles.connectionStatus} ${serverConfigured ? styles.connectionReady : serverConfigured === false ? styles.connectionMissing : ""}`} role="status"><i />{serverConfigured === null ? "Проверяем обязательное подключение…" : serverConfigured ? "Подключён на сервере — поиск конкурентов доступен" : "Не подключён — введите ID и ключ ниже"}</p>
@@ -824,8 +824,8 @@ export default function AnalyzerPage() {
             <div className={styles.cardHead}><div><span className={styles.step}>02 · Своя страница</span><h2>Что сравниваем</h2></div><span className={styles.subtle}>URL или готовый текст</span></div>
             <aside className={styles.integrationCard} aria-label="Подключение Firecrawl">
               <div className={styles.integrationCardHead}>
-                <div><strong>Firecrawl — необязательный fallback</strong><p>Если обычная HTTP-загрузка упирается в защиту или заглушку, Firecrawl автоматически пробует получить полноценную страницу. Это может заметно повысить долю успешно разобранных конкурентов.</p></div>
-                
+                <div><strong>Firecrawl — дополнительный fallback</strong><p>Если обычная HTTP-загрузка упирается в защиту или заглушку, Firecrawl автоматически пробует получить полноценную страницу. Это может заметно повысить долю успешно разобранных конкурентов.</p></div>
+                {firecrawlConfigured === false && <a href="https://www.firecrawl.dev/" target="_blank" rel="noreferrer">Подключить Firecrawl ↗</a>}
               </div>
               <p className={`${styles.connectionStatus} ${firecrawlConfigured ? styles.connectionReady : firecrawlConfigured === false ? styles.connectionOptional : ""}`} role="status"><i />{firecrawlConfigured === null ? "Проверяем дополнительное подключение…" : firecrawlConfigured ? "Подключён — fallback включается автоматически после неудачной обычной загрузки" : "Не требуется для анализа сохранённого корпуса"}</p>
             </aside>
