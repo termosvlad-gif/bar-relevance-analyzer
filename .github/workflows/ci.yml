@@ -50,6 +50,9 @@ jobs:
       - name: Test
         run: npm test
 
+      - name: Editorial cycle diagnostics
+        run: node --test tests/headless-editorial-diagnostics.test.mjs
+
       - name: Check Python syntax
         run: npm run python:check
 
