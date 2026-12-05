@@ -23,7 +23,7 @@ for(let i=0;i<120;i++){if(await ready()){listening=true;break;}await sleep(1000)
 assert.ok(listening, "server did not listen on port 3000");
 const browser = await chromium.launch({executablePath:"/usr/bin/google-chrome",headless:true,args:["--no-sandbox"]});
 const page = await browser.newPage({acceptDownloads:true});
-page.setDefaultTimeout(90000);
+page.setDefaultTimeout(45000);
 const errors=[], requests=[], checkpoints=[];
 let forbidden=0;
 page.on("pageerror",e=>errors.push(e.message));
@@ -51,6 +51,8 @@ try{
   assert.ok(response?.ok(),"analyzer HTTP "+response?.status());
   const query=page.getByPlaceholder("Например: seo курсы",{exact:true});
   await query.waitFor({state:"visible"});
+  await page.getByText("Не подключён — введите ID и ключ ниже",{exact:true}).waitFor();
+  await page.waitForLoadState("networkidle");
   await query.fill("аренда автомобилей");
   await page.getByPlaceholder("https://example.com/page",{exact:true}).first().fill("https://example.com/test");
   await page.getByText("Ключи для анализа",{exact:true}).locator("..").locator("textarea").fill("аренда автомобилей\nпрокат машин");
@@ -76,7 +78,7 @@ try{
   checkpoints.push("MD and CSV exports");
   const editor=await page.goto(origin+"/editor",{waitUntil:"domcontentloaded",timeout:120000});
   assert.ok(editor?.ok(),"editor HTTP "+editor?.status());
-  await page.getByRole("button",{name:"Разобрать ТЗ",exact:true}).waitFor();
+  await page.getByRole("button",{name:/^Разобрать ТЗ/}).waitFor();
   checkpoints.push("editor");
   await page.screenshot({path:evidence("editor.png"),fullPage:true});
   assert.equal(forbidden,0,"unexpected search attempt");

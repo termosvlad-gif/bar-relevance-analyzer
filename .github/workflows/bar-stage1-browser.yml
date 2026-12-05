@@ -2,7 +2,7 @@ name: BAR Stage 1 browser acceptance
 on:
   push:
     branches: [bar-stage1-browser-recovery]
-    paths: ['.github/workflows/bar-stage1-browser.yml', 'scripts/bar-stage1-browser.mjs', 'vite.config.ts', 'package.json', 'package-lock.json', '.devcontainer/**']
+    paths: ['.github/workflows/bar-stage1-browser.yml', 'scripts/bar-stage1-browser.mjs', 'scripts/bar-start-linux.sh', '.nvmrc', 'vite.config.ts', 'package.json', 'package-lock.json', '.devcontainer/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -57,7 +57,7 @@ jobs:
           command -v google-chrome
       - name: Production build
         id: build
-        run: npm run build 2>&1 | tee evidence/build.log
+        run: bash scripts/bar-start-linux.sh --build 2>&1 | tee evidence/build.log
       - name: Generate offline fixture from compiled core
         run: |
           node --experimental-strip-types scripts/bar-offline-smoke.mjs "$RUNNER_TEMP/bar-fixture"
@@ -66,7 +66,7 @@ jobs:
         if: steps.build.outcome == 'success'
         continue-on-error: true
         run: |
-          setsid npm start > evidence/prod-server.log 2>&1 &
+          setsid bash scripts/bar-start-linux.sh --serve > evidence/prod-server.log 2>&1 &
           pid=$!
           trap 'kill -- -"$pid" 2>/dev/null || true' EXIT
           BROWSER_MODE=prod node scripts/bar-stage1-browser.mjs
@@ -86,10 +86,12 @@ jobs:
           path: /workspaces/bar-relevance-analyzer/evidence/
           retention-days: 7
           if-no-files-found: warn
-      - name: Browser gate
+      - name: Production acceptance gate
         if: always()
         run: |
           echo 'dev=${{ steps.dev.outcome }} build=${{ steps.build.outcome }} prod=${{ steps.prod.outcome }}'
-          test '${{ steps.dev.outcome }}' = success
           test '${{ steps.build.outcome }}' = success
           test '${{ steps.prod.outcome }}' = success
+      - name: Dev diagnostic gate
+        if: always()
+        run: test '${{ steps.dev.outcome }}' = success
