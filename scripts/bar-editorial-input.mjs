@@ -7,6 +7,7 @@ import { ZONES,termsForZone,ngramsForZone,countUp,ngramKeyMark } from "../lib/re
 import { verifySiteDraft } from "./bar-verify.mjs";
 import { prepareOptimization } from "./bar-optimize.mjs";
 import { validateBlockManifest } from "./bar-quantitative-plan.mjs";
+import { discoverCommercialBlocks } from "./bar-auto-blocks.mjs";
 
 const hash=value=>createHash("sha256").update(typeof value==="string"?value:JSON.stringify(value)).digest("hex");
 const nonempty=value=>typeof value==="string"&&Boolean(value.trim());
@@ -42,13 +43,14 @@ function semanticRows(report){
       reviewStatus:current>=min&&current<=max?"retain":"unreviewed"};
   }));
 }
-export async function prepareEditorialInput(report,html,{target,intent,evidence,protectedFragments,quantitativeBlocks,maxIterations=quantitativeBlocks!==undefined?2:3,competitorContext}={}){
+export async function prepareEditorialInput(report,html,{target,intent,evidence,protectedFragments,quantitativeBlocks,autoBlockProfile,maxIterations=quantitativeBlocks!==undefined||autoBlockProfile!==undefined?2:3,competitorContext}={}){
   if(!nonempty(target)||!nonempty(intent)||!nonempty(html)||html.length>2_000_000||
     !Array.isArray(evidence)||!evidence.length||evidence.some(x=>!nonempty(x?.fact)||!nonempty(x?.source))||
     !Array.isArray(protectedFragments)||!protectedFragments.length||
     protectedFragments.some(x=>!nonempty(x)||!html.includes(x))||
     !Number.isSafeInteger(maxIterations)||maxIterations<1||maxIterations>5)
     throw new Error("Provide exact target, intent, source HTML, sourced facts and protected fragments");
+  if(autoBlockProfile!==undefined&&quantitativeBlocks===undefined)quantitativeBlocks=discoverCommercialBlocks(html,{protectedFragments,profileId:autoBlockProfile}).blocks;
   if(quantitativeBlocks!==undefined){validateBlockManifest(html,quantitativeBlocks,protectedFragments);if(maxIterations>2)throw new Error("Quantitative optimization is limited to two content cycles");}
   const url=new URL(target);
   if(!["http:","https:"].includes(url.protocol)||url.username||url.password||url.hash||

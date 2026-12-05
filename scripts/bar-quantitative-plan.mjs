@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual as equal } from 'node:util';
+import {automaticMarkupIntact} from './bar-auto-blocks.mjs';
 const physical=['title','h1','headings','text','anchors'];
 const zones=['all',...physical];
 const sha=s=>createHash('sha256').update(s).digest('hex');
@@ -36,6 +37,7 @@ function mask(html,selected){
 }
 // Require every immutable byte slice between editable blocks to survive in order.
 export function immutableSlicesIntact(source,candidate,blocks,protectedFragments=[]){
+ if(blocks.some(b=>b.preserveMarkup===true)&&!automaticMarkupIntact(source,candidate))return false;
  const ranges=validateBlockManifest(source,blocks,protectedFragments);
  const fixed=[];let cursor=0;for(const b of ranges){fixed.push(source.slice(cursor,b.start));cursor=b.end;}fixed.push(source.slice(cursor));
  if(!candidate.startsWith(fixed[0])||!candidate.endsWith(fixed.at(-1)))return false;

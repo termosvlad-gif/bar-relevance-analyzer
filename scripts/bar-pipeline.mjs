@@ -9,6 +9,7 @@ import { initChatSession } from "./bar-chat-session.mjs";
 import { runJob,localProvider } from "./bar-job.mjs";
 import { codexProvider } from "./bar-codex-provider.mjs";
 import { prepareEditorialInput } from "./bar-editorial-input.mjs";
+import { discoverCommercialBlocks } from "./bar-auto-blocks.mjs";
 import { classifyEditorial,editorialCodexProvider } from "./bar-editorial-classify.mjs";
 import { exportHtmlArchive,verifyHtmlArchive } from "./bar-html-archive.mjs";
 import { analyzeCommercialArchive,commercialContext } from "./bar-commercial-analysis.mjs";
@@ -88,6 +89,15 @@ async function readReady(root){
   return {ready,spec,baseline};
 }
 export async function preparePipeline(root,spec,permissions={},deps={}){
+  // Derive only the supported city profile; unsupported templates fail before collection or model use.
+  if(spec?.quantitativePlanningRequired===true){
+    const field=spec.editorial?"editorial":"policy";
+    const config=spec[field];
+    if(config&&config.quantitativeBlocks===undefined){
+      const map=discoverCommercialBlocks(spec.sourceHtml,{protectedFragments:config.protectedFragments,profileId:spec.blockProfile});
+      spec={...spec,[field]:{...config,quantitativeBlocks:map.blocks,maxIterations:config.maxIterations??2}};
+    }
+  }
   validateSpec(spec,permissions);
   // New directory only. An interrupted initial search must never be rerun by
   // resuming this directory, even if the upstream response was lost.
