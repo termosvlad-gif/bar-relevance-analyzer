@@ -59,6 +59,9 @@ jobs:
       - name: Automatic commercial block map
         run: node --test tests/headless-auto-blocks.test.mjs
 
+      - name: Semantic placement hints
+        run: node --test tests/headless-semantic-placement.test.mjs
+
       - name: Check Python syntax
         run: npm run python:check
 

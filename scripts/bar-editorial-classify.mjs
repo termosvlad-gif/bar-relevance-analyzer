@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { prepareEditorialInput,compileEditorialPolicy } from "./bar-editorial-input.mjs";
 import { codexStructuredProvider } from "./bar-codex-provider.mjs";
+import { semanticPlacementHints } from "./bar-semantic-placement.mjs";
 
 const digest=value=>createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const json=async path=>JSON.parse((await readFile(path,"utf8")).replace(/^\uFEFF/u,""));
@@ -20,11 +21,15 @@ const factorSchema=shape(["id","state","action","evidenceRefs"],{id:str,
   state:{type:"string",enum:["preserve","improve","not-applicable","unverified"]},action:str,evidenceRefs:{type:"array",items:{type:"integer"}}});
 export const classificationSchema=shape(["commercialMatrix","decisions"],{
   commercialMatrix:{type:"array",items:factorSchema},decisions:{type:"array",items:rowSchema}});
-const instruction="Ты коммерческий редактор и SEO-специалист. Классифицируй каждую переданную строку ровно один раз, не меняй ID. Факты и полезность важнее чисел. apply: релевантно, укажи блок и целое целевое число в исходном диапазоне, P1/P2/P3. exclude: только явный тематический шум с конкретной причиной, X, block пустая строка, target=0; точный ключ не исключать. defer: нужны данные, причина, block пустая строка, target=0; не угадывай. Для commercialMatrix верни ровно переданные факторы; improve допускается только с индексами предоставленных evidence, unverified для неподтвержденных фактов. Не выдавай статистику или наблюдения из competitorContext за подтвержденные условия нашей страницы. Используй competitorContext для сравнения структуры и выявления потенциальных пробелов; не копируй чужие цены, отзывы и обещания. Наблюдение not-detected не доказывает отсутствие блока. Если в context есть quantitativeBlocks, укажи в block точный ID разрешённого блока, совместимого с зоной строки. Не назначай новые понятия без подтверждения релевантности. Не редактируй HTML, не меняй исходный корпус, не добавляй факты. Верни только структурированный JSON.";
+const instruction="Ты коммерческий редактор и SEO-специалист. Классифицируй каждую переданную строку ровно один раз, не меняй ID. Факты и полезность важнее чисел. apply: релевантно, укажи блок и целое целевое число в исходном диапазоне, P1/P2/P3. exclude: только явный тематический шум с конкретной причиной, X, block пустая строка, target=0; точный ключ не исключать. defer: нужны данные, причина, block пустая строка, target=0; не угадывай. Для commercialMatrix верни ровно переданные факторы; improve допускается только с индексами предоставленных evidence, unverified для неподтвержденных фактов. Не выдавай статистику или наблюдения из competitorContext за подтвержденные условия нашей страницы. Используй competitorContext для сравнения структуры и выявления потенциальных пробелов; не копируй чужие цены, отзывы и обещания. Наблюдение not-detected не доказывает отсутствие блока. Если в context есть quantitativeBlocks, укажи в block точный ID разрешённого блока, совместимого с зоной строки. Не назначай новые понятия без подтверждения релевантности. placementHint — только машинная подсказка, не подтверждение частоты, факта или допустимости. locked-zone означает отсутствие разрешённого блока: не придумывай блок и не исключай требование автоматически. no-evidence требует проверки, а не переноса в FAQ. Не редактируй HTML, не меняй исходный корпус, не добавляй факты. Верни только структурированный JSON.";
 function makeBatches(input,size){
   if(!Number.isSafeInteger(size)||size<25||size>300)throw new Error("Batch size must be 25–300");
   const {semanticRows,commercialMatrix,...context}=input;
-  const pending=semanticRows.filter(row=>row.action!=="retain");
+  let pending=semanticRows.filter(row=>row.action!=="retain");
+  if(Array.isArray(context.quantitativeBlocks)){
+    const hints=semanticPlacementHints(pending,context.quantitativeBlocks);
+    pending=pending.map((row,i)=>({...row,placementHint:hints[i]}));
+  }
   // All rows, not just high-importance ones. Matrix is requested once.
   const count=Math.max(1,Math.ceil(pending.length/size));
   return Array.from({length:count},(_,index)=>{
