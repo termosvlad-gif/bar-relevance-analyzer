@@ -55,20 +55,12 @@ jobs:
           cp env.example .env.production.local
           npm install --prefix "$RUNNER_TEMP/bar-browser" --no-package-lock --no-audit --no-fund --ignore-scripts playwright-core@1.56.1
           command -v google-chrome
-          node --experimental-strip-types scripts/bar-offline-smoke.mjs "$RUNNER_TEMP/bar-fixture"
-      - name: Dev browser and offline report
-        id: dev
-        continue-on-error: true
-        run: |
-          setsid npm run dev > evidence/dev-server.log 2>&1 &
-          pid=$!
-          trap 'kill -- -"$pid" 2>/dev/null || true' EXIT
-          BROWSER_MODE=dev node scripts/bar-stage1-browser.mjs
       - name: Production build
         id: build
-        if: always() && steps.dev.outcome != 'skipped'
-        continue-on-error: true
         run: npm run build 2>&1 | tee evidence/build.log
+      - name: Generate offline fixture from compiled core
+        run: |
+          node --experimental-strip-types scripts/bar-offline-smoke.mjs "$RUNNER_TEMP/bar-fixture"
       - name: Production browser and offline report
         id: prod
         if: steps.build.outcome == 'success'
@@ -78,6 +70,14 @@ jobs:
           pid=$!
           trap 'kill -- -"$pid" 2>/dev/null || true' EXIT
           BROWSER_MODE=prod node scripts/bar-stage1-browser.mjs
+      - name: Dev browser and offline report
+        id: dev
+        continue-on-error: true
+        run: |
+          setsid npm run dev > evidence/dev-server.log 2>&1 &
+          pid=$!
+          trap 'kill -- -"$pid" 2>/dev/null || true' EXIT
+          BROWSER_MODE=dev node scripts/bar-stage1-browser.mjs
       - name: Upload browser evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
