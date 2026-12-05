@@ -319,3 +319,34 @@ test("CSV export includes stable headers for an empty report zone and escapes fi
   assert.ok(csv.includes('"аренда; ""авто"""'));
   assert.ok(csv.includes('"0"'));
 });
+
+test("opt-in captures only the exact direct own HTML, never competitors or legacy responses", { concurrency: false }, async () => {
+  const originalFetch = globalThis.fetch;
+  const source = '<html lang="en"><head><title>Car rental</title></head><body><main><h1>Car rental</h1><p>'+longText("Original measured source")+'</p></main></body></html>';
+  const competitor = source.replace("Original measured source","Competitor source");
+  let calls=0;
+  globalThis.fetch=async input=>{
+    calls++;
+    const url=requestUrl(input);
+    return new Response(url.hostname==="own-source.test"?source:competitor,{headers:{"content-type":"text/html; charset=utf-8"}});
+  };
+  try {
+    const worker=await loadWorker();
+    const payload={queries:["car rental"],language:"en",ownPage:{url:"https://own-source.test/car"},competitors:[{url:"https://competitor-source.test/car"}]};
+    const opted=await post(worker,"/api/analyze-run",{...payload,includeSourceHtml:true});
+    assert.equal(opted.response.status,200,opted.data.error);
+    assert.equal(opted.data.measuredSourceHtml,source);
+    assert.equal(opted.data.snapshot.own.url,"https://own-source.test/car");
+    assert.ok(!JSON.stringify(opted.data).includes(competitor));
+    const ordinary=await post(worker,"/api/analyze-run",payload);
+    assert.equal(ordinary.response.status,200,ordinary.data.error);
+    assert.equal(ordinary.data.measuredSourceHtml,undefined);
+    const before=calls;
+    const replay=await post(worker,"/api/analyze-run",{snapshot:opted.data.snapshot,queries:opted.data.meta.queries,ownHtml:source,includeSourceHtml:true});
+    assert.equal(replay.response.status,200,replay.data.error);
+    assert.equal(replay.data.measuredSourceHtml,undefined);
+    assert.deepEqual(replay.data.snapshot.own.zones,opted.data.snapshot.own.zones);
+    assert.deepEqual(replay.data.summary,opted.data.summary);
+    assert.equal(calls,before);
+  } finally {globalThis.fetch=originalFetch;}
+});
