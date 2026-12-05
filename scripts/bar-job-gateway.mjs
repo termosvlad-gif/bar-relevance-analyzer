@@ -27,7 +27,7 @@ export function createJobGateway({root,token,upstreamPort=3002,launch}){
    const child=launch?launch(dir):spawn(process.execPath,["--experimental-strip-types",join(here,"bar-managed-job-worker.mjs"),dir],{stdio:"ignore",shell:false,windowsHide:true});
    active.set(id,child);
    child.once("error",async()=>{active.delete(id);try{await updateJob(dir,{status:"failed",stage:"launch",reason:"WORKER_LAUNCH_FAILED",pid:null});}catch{/* private storage error */}});
-   child.once("exit",()=>active.delete(id));
+   child.once("exit",async()=>{active.delete(id);try{const s=await getStoredJob(root,id);if(["queued","running","interrupted"].includes(s.status))await updateJob(dir,{status:"interrupted",stage:"interrupted",reason:"WORKER_INTERRUPTED_NO_AUTOMATIC_RETRY",pid:null});}catch{/* private storage error */}});
   }finally{starting.delete(id);}
  };
  return createServer(async(req,res)=>{
@@ -53,7 +53,7 @@ export function createJobGateway({root,token,upstreamPort=3002,launch}){
     if(req.method==="POST"&&action==="cancel")return json(res,202,{job:await requestCancel(root,id)});
     if(req.method==="POST"&&action==="resume"){
      if(!["blocked","cancelled"].includes(job.status)||active.has(id)||starting.has(id)||await exists(join(dir,"worker.lock")))return json(res,409,{error:"Job cannot safely resume"});
-     if(!await exists(join(dir,"pipeline","ready.json")))return json(res,409,{error:"No complete checkpoint; no automatic repeat"});
+     if(!await exists(join(dir,"pipeline","ready.json"))&&!(job.status==="cancelled"&&!await exists(join(dir,"pipeline"))))return json(res,409,{error:"No complete checkpoint; no automatic repeat"});
      if(job.reason!=="AI_PROVIDER_NOT_CONFIGURED"&&job.status!=="cancelled"&&job.reason!=="classification-invocation-limit")return json(res,409,{error:"Unresolved checkpoint requires review"});
      await rm(join(dir,"cancel-requested"),{force:true});await start(id);
      return json(res,202,{job:await getStoredJob(root,id)});

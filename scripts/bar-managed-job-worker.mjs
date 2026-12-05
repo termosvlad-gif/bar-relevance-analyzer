@@ -23,26 +23,26 @@ export async function executeStoredJob(dir,{env=process.env,prepare=preparePipel
  try{
   const input=await checkedInput(dir),project=resolveProject(input.projectId,input.targetUrl);
   await updateJob(dir,{status:"running",stage:"validate",pid:process.pid,reason:null});
-  if(await cancelled())return cancellation();
+  if(await cancelled())return await cancellation();
   if(!await exists(join(pipeline,"ready.json"))){
-   if(await exists(pipeline))return finish("blocked","prepare",{reason:"INITIAL_PREPARATION_INTERRUPTED_NO_REPLAY"});
+   if(await exists(pipeline))return await finish("blocked","prepare",{reason:"INITIAL_PREPARATION_INTERRUPTED_NO_REPLAY"});
    await updateJob(dir,{stage:"restore-corpus"});
    const baseline=input.corpus.format==="bar-corpus-v1"?await analyze({snapshot:input.corpus.snapshot,queries:input.corpus.queries,stopWords:input.corpus.stopWords??[],stopPhrases:input.corpus.stopPhrases??[]}):input.corpus;
-   if(await cancelled())return cancellation();
+   if(await cancelled())return await cancellation();
    const catalog=htmlTokens(input.sourceHtml).find(t=>t.name==="lr-whitelabel"&&!t.closing);
-   if(!catalog)return finish("blocked","map-blocks",{reason:"KNOWN_CATALOG_TAG_REQUIRED"});
+   if(!catalog)return await finish("blocked","map-blocks",{reason:"KNOWN_CATALOG_TAG_REQUIRED"});
    const protectedFragments=[catalog.raw];
    discoverCommercialBlocks(input.sourceHtml,{protectedFragments,profileId:project.blockProfile});
    const evidence=[{fact:"В исходной HTML-странице присутствует каталог lr-whitelabel. Сохранить параметры; это не подтверждает наличие машин или текущие цены.",source:input.targetUrl},...input.evidence];
    const spec={format:"bar-site-pipeline-v1",inputMode:"baseline",quantitativePlanningRequired:true,blockProfile:project.blockProfile,baseline,sourceHtml:input.sourceHtml,editorial:{target:input.targetUrl,intent:"Выбор и бронирование автомобиля в целевом городе. Сохранить условия, проверить новые утверждения.",evidence,protectedFragments,maxIterations:2,batchSize:150}};
    await updateJob(dir,{stage:"prepare-editorial-input",baselineSummary:baseline.summary});
    const ready=await prepare(pipeline,spec,{});
-   if(ready.state!=="ready")return finish("blocked","prepare",{reason:ready.state,accounting:ready.accounting??null});
+   if(ready.state!=="ready")return await finish("blocked","prepare",{reason:ready.state,accounting:ready.accounting??null});
    await updateJob(dir,{stage:"prepared",accounting:ready.accounting});
   }
-  if(await cancelled())return cancellation();
+  if(await cancelled())return await cancellation();
   const config=providerConfig(env);
-  if(!config)return finish("blocked","editor",{reason:"AI_PROVIDER_NOT_CONFIGURED"});
+  if(!config)return await finish("blocked","editor",{reason:"AI_PROVIDER_NOT_CONFIGURED"});
   const usagePath=join(dir,"model-usage.json");
   const usage=await exists(usagePath)?await readJson(usagePath):{classification:0,editor:0};
   const reserve=async(kind,limit,call)=>{
@@ -55,13 +55,13 @@ export async function executeStoredJob(dir,{env=process.env,prepare=preparePipel
   const classifier=makeClassifier({...config,maxCalls:config.classification}),editor=makeEditor({...config,maxCalls:config.editor});
   await updateJob(dir,{stage:"execute-pipeline"});
   const result=await proceed(pipeline,request=>reserve("editor",config.editor,()=>editor(request)),{classifier:request=>reserve("classification",config.classification,()=>classifier(request)),maxClassificationCalls:config.classification});
-  if(await cancelled())return cancellation();
-  if(result.state==="completed"&&result.selectedIteration>0)return finish("completed_candidate","review-required",{result:{selectedIteration:result.selectedIteration,numericalTargetsMet:result.numericalTargetsMet,status:result.status},reason:"WORDPRESS_RENDER_AND_RELEASE_GATE_REQUIRED"});
-  return finish("blocked","review-required",{reason:result.state==="completed"?(result.stopReason??"SOURCE_RETAINED"):result.state,result:{status:result.status??null,selectedIteration:result.selectedIteration??0,numericalTargetsMet:result.numericalTargetsMet??false}});
+  if(await cancelled())return await cancellation();
+  if(result.state==="completed"&&result.selectedIteration>0)return await finish("completed_candidate","review-required",{result:{selectedIteration:result.selectedIteration,numericalTargetsMet:result.numericalTargetsMet,status:result.status},reason:"WORDPRESS_RENDER_AND_RELEASE_GATE_REQUIRED"});
+  return await finish("blocked","review-required",{reason:result.state==="completed"?(result.stopReason??"SOURCE_RETAINED"):result.state,result:{status:result.status??null,selectedIteration:result.selectedIteration??0,numericalTargetsMet:result.numericalTargetsMet??false}});
  }catch(e){
-  if(await cancelled())return cancellation();
+  if(await cancelled())return await cancellation();
   await writeFile(join(dir,"diagnostic.txt"),String(e?.message??"Unexpected failure").slice(0,1000),{mode:0o600});
-  return finish("failed","failed",{reason:"LOCAL_PIPELINE_ERROR_CHECK_PRIVATE_DIAGNOSTIC"});
+  return await finish("failed","failed",{reason:"LOCAL_PIPELINE_ERROR_CHECK_PRIVATE_DIAGNOSTIC"});
  }finally{await rm(lock,{recursive:true,force:true});}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){

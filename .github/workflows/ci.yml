@@ -65,6 +65,21 @@ jobs:
       - name: Persistent jobs and HTTP gateway
         run: node --experimental-strip-types --test tests/headless-managed-jobs.test.mjs
 
+      - name: Unified job browser acceptance
+        if: github.ref == 'refs/heads/bar-stage3-durable-jobs'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/bar-job-browser" --no-package-lock --no-audit --no-fund --ignore-scripts playwright-core@1.56.1
+          node --experimental-strip-types scripts/bar-managed-jobs-browser.mjs
+
+      - name: Upload job browser evidence
+        if: always() && github.ref == 'refs/heads/bar-stage3-durable-jobs'
+        uses: actions/upload-artifact@v4
+        with:
+          name: managed-job-browser
+          path: evidence/
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Check Python syntax
         run: npm run python:check
 

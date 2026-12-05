@@ -46,7 +46,7 @@ export async function updateJob(dir,patch){
 function alive(pid){if(!Number.isInteger(pid)||pid<2)return false;try{process.kill(pid,0);return true;}catch(e){return e.code==="EPERM";}}
 export async function getStoredJob(root,id){
  const dir=jobPath(root,id),s=await readJson(join(dir,"state.json"));
- const {inputSha256,pid,...rest}=s;
+ const {pid,...rest}=s;delete rest.inputSha256;
  const interrupted=s.status==="running"&&!alive(pid);
  return {...rest,...(interrupted?{status:"interrupted",reason:"WORKER_INTERRUPTED_NO_AUTOMATIC_RETRY"}:{}),cancelRequested:await exists(join(dir,"cancel-requested"))};
 }
