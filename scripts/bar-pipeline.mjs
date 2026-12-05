@@ -26,6 +26,7 @@ function validateSpec(spec,permissions){
   if(spec?.format!=="bar-site-pipeline-v1"||!["baseline","saved-search","xmlriver"].includes(spec.inputMode))
     throw new Error("Expected existing-page pipeline specification");
   const config=spec.editorial??spec.policy;
+  if(spec.quantitativePlanningRequired===true&&!Array.isArray(config?.quantitativeBlocks))throw new Error("Quantitative block manifest required before preparing pipeline");
   if(Boolean(spec.editorial)===Boolean(spec.policy)||!present(spec.sourceHtml)||spec.sourceHtml.length>2_000_000||!config||
     !["target","intent"].every(key=>present(config[key]))||
     !Array.isArray(config.protectedFragments)||!config.protectedFragments.length||

@@ -1,0 +1,11 @@
+# Quantitative planning before content edits
+
+The opt-in quantitative mode is enabled by a trusted `quantitativeBlocks` manifest in the editorial or direct policy, with `maxIterations` at most two. The new pipeline may require it via `quantitativePlanningRequired: true`. Existing legacy inputs remain supported, not represented as quantitatively planned.
+
+Each block has exact unique `fragment` in source HTML, `id`, `label`, permitted physical `zones`, integer `additionBudget` for each zone, and optional `approvedKeys`. Protected fragments cannot overlap editable blocks. Classification in this mode must choose a compatible exact block ID. No new exclusion is authorized by the planner.
+
+The planner uses stock BAR on the source, on a temporary counterfactual for each block, and on the fixed remainder; all queries, language, corpus, stop terms and source calibration must match. Punctuation-only masks retain the required Title and extraction length guard without adding words. Nonadditive or unknown counts are blockers; physical/global partitions are checked per key and per block. Local and global targets are reconciled without adding the same count twice. Budget counts are conservative row additions, not actual words. Existing occurrences and reviewed topical keys guide placement; facts and links still require independent review. Conditional contradictions are reported, not automatically excluded. This is not a complete integer feasibility proof or a replacement for the separate feasibility certificate gate.
+
+When any planning blocker remains, the content provider is not invoked in this mode. Chat/job/pipeline return a blocked status and write the plan. Quantitative mode also checks fixed source slices and protected fragments; the optimizer rejects loss of already fulfilled IDs and newly regressed original norms, not only worsening totals. Measured candidate cycles (one or two) generate a separate diagnostics file. Output is never publication authorization. Full-page WP rendering and editorial review remain required. The planner recomputes on session reconstruction; checkpointing the measurements and automatic template manifests are future work.
+
+No real project HTML or competitor data is committed. Browser persistence and core formulas are unchanged.

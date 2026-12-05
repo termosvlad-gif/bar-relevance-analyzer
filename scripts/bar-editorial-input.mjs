@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { ZONES,termsForZone,ngramsForZone,countUp,ngramKeyMark } from "../lib/report-view.ts";
 import { verifySiteDraft } from "./bar-verify.mjs";
 import { prepareOptimization } from "./bar-optimize.mjs";
+import { validateBlockManifest } from "./bar-quantitative-plan.mjs";
 
 const hash=value=>createHash("sha256").update(typeof value==="string"?value:JSON.stringify(value)).digest("hex");
 const nonempty=value=>typeof value==="string"&&Boolean(value.trim());
@@ -41,13 +42,14 @@ function semanticRows(report){
       reviewStatus:current>=min&&current<=max?"retain":"unreviewed"};
   }));
 }
-export async function prepareEditorialInput(report,html,{target,intent,evidence,protectedFragments,maxIterations=3,competitorContext}={}){
+export async function prepareEditorialInput(report,html,{target,intent,evidence,protectedFragments,quantitativeBlocks,maxIterations=quantitativeBlocks!==undefined?2:3,competitorContext}={}){
   if(!nonempty(target)||!nonempty(intent)||!nonempty(html)||html.length>2_000_000||
     !Array.isArray(evidence)||!evidence.length||evidence.some(x=>!nonempty(x?.fact)||!nonempty(x?.source))||
     !Array.isArray(protectedFragments)||!protectedFragments.length||
     protectedFragments.some(x=>!nonempty(x)||!html.includes(x))||
     !Number.isSafeInteger(maxIterations)||maxIterations<1||maxIterations>5)
     throw new Error("Provide exact target, intent, source HTML, sourced facts and protected fragments");
+  if(quantitativeBlocks!==undefined){validateBlockManifest(html,quantitativeBlocks,protectedFragments);if(maxIterations>2)throw new Error("Quantitative optimization is limited to two content cycles");}
   const url=new URL(target);
   if(!["http:","https:"].includes(url.protocol)||url.username||url.password||url.hash||
     report?.snapshot?.own?.url!==url.href)throw new Error("Exact target URL must match baseline");
@@ -57,10 +59,11 @@ export async function prepareEditorialInput(report,html,{target,intent,evidence,
     throw new Error("Incomplete corpus or source HTML calibration mismatch");
   if(competitorContext!==undefined&&(competitorContext?.format!=="bar-commercial-context-v1"||competitorContext.snapshotId!==report.snapshot.id||competitorContext.ownHtmlSha256!==hash(html)||!Array.isArray(competitorContext.comparison)))throw new Error("Commercial context belongs to different input");
   const rows=semanticRows(report);
-  const id=hash({report:hash(report),html:hash(html),target:url.href,intent,evidence,protectedFragments,maxIterations,competitorContext});
+  const id=hash({report:hash(report),html:hash(html),target:url.href,intent,evidence,protectedFragments,maxIterations,competitorContext,quantitativeBlocks});
   return {format:"bar-editorial-input-v1",id,snapshotId:report.snapshot.id,baselineSha256:hash(report),sourceSha256:hash(html),
     target:url.href,intent,queries:report.meta.queries,evidence,protectedFragments,maxIterations,
     sourceHtml:html,summary:report.summary,
+    ...(quantitativeBlocks!==undefined?{quantitativeBlocks}:{}),
     competitorInventory:report.documents.filter(row=>!row.ours).map(row=>({url:row.url,title:row.title,position:row.position,words:row.words,headings:row.headings})),
     ...(competitorContext?{competitorContext}:{}),
     competitorLimitations:competitorContext?"Static archived HTML observations only; not verified offer facts or rendered DOM.":"Snapshot contains analytical statistics, not complete competitor HTML. Commercial factors and facts cannot be inferred from term counts.",
@@ -98,6 +101,7 @@ export async function compileEditorialPolicy(input,review,report,html){
     }else{
       if(!nonempty(row.block)||row.priority==="X"||!Number.isSafeInteger(row.target)||row.target<base.min||row.target>base.max)
         throw new Error("Applicable recommendation requires a block and target within baseline range");
+      if(input.quantitativeBlocks!==undefined){const block=input.quantitativeBlocks.find(b=>b.id===row.block);if(!block||(base.zone!=="all"&&!block.zones.includes(base.zone)))throw new Error("Applicable recommendation must reference a compatible exact block ID");}
       plan.push({...base,priority:row.priority,block:row.block,plannedCount:row.target,reason:row.reason});
     }
   }
@@ -105,11 +109,12 @@ export async function compileEditorialPolicy(input,review,report,html){
   const policy={target:input.target,intent:input.intent,
     commercialMatrix:JSON.stringify( input.competitorContext?{review:review.commercialMatrix,observations:input.competitorContext.comparison,note:input.competitorContext.note}:review.commercialMatrix),
     semanticPlan:JSON.stringify(plan),
-    evidence:JSON.stringify(input.evidence),protectedFragments:input.protectedFragments,exclusions,maxIterations:input.maxIterations};
+    evidence:JSON.stringify(input.evidence),protectedFragments:input.protectedFragments,exclusions,maxIterations:input.maxIterations,
+    ...(input.quantitativeBlocks!==undefined?{quantitativeBlocks:input.quantitativeBlocks.map(b=>({...b,approvedKeys:[...new Set([...(b.approvedKeys??[]),...plan.filter(r=>r.block===b.id).map(r=>r.key)])]}))}:{})};
   // Confirm the compiled policy is accepted by the original optimizer.
-  await prepareOptimization(report,html,policy);
+  const prepared=await prepareOptimization(report,html,policy);
   return {format:"bar-editorial-policy-v1",inputId:input.id,policy,
-    summary:{applicable:plan.length,excluded:exclusions.length,unverifiedFactors:review.commercialMatrix.filter(x=>x.state==="unverified").length},
+    summary:{applicable:plan.length,excluded:exclusions.length,quantitativePlanBlocked:Boolean(prepared.quantitativePlan&&!prepared.quantitativePlan.readyForEditorialReview),unverifiedFactors:review.commercialMatrix.filter(x=>x.state==="unverified").length},
     publicationAuthorized:false};
 }
 

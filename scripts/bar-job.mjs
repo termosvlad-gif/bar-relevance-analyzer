@@ -36,7 +36,7 @@ export async function runJob(root,provider){
     await mkdir(exchange,{recursive:true});
     for(;;){
       const current=await getChatSession(root);
-      if(current.status.done)return {state:"completed",...current.status,reportDirectory:current.dir};
+      if(current.status.done)return {state:current.status.quantitativePlanBlocked?"quantitative-plan-blocked":"completed",...current.status,reportDirectory:current.dir};
       const request=current.request;
       const dir=join(exchange,"request-"+request.requestId);
       const responsePath=join(dir,"response.json");

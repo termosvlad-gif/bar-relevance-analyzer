@@ -44,3 +44,15 @@ test("provider iterations are bounded and always use original corpus and brief",
   assert.equal(result.best.report.snapshot.id,report.snapshot.id);
   assert.equal(result.best.verification.baselineSha256,prepared.initial.baselineSha256);
 });
+
+test("quantitative plan prevents a content call when frozen block constraints cannot be met",async()=>{
+  const report=await baseline();
+  const prepared=await prepareOptimization(report,source,{...policy,maxIterations:2,quantitativeBlocks:[{id:"title",label:"Title",fragment:"<title>Прокат машин</title>",zones:["title"],additionBudget:{title:0}}]});
+  assert.equal(prepared.quantitativePlan.format,"bar-quantitative-plan-v1");
+  assert.equal(prepared.quantitativePlan.readyForEditorialReview,false);
+  let calls=0;
+  const result=await optimizeWithProvider(prepared,()=>{calls++;throw Error("must not invoke editor");});
+  assert.equal(calls,0);assert.equal(result.summary.status,"quantitative-plan-blocked");
+  assert.equal(result.best.html,source);assert.equal(result.summary.publicationAuthorized,false);
+  await assert.rejects(()=>prepareOptimization(report,source,{...policy,quantitativeBlocks:[{id:"title",label:"Title",fragment:"<title>Прокат машин</title>",zones:["title"],additionBudget:{title:0}}]}),/two content cycles/);
+});
