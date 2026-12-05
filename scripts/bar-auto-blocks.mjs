@@ -50,13 +50,16 @@ export function discoverCommercialBlocks(html,{protectedFragments=[],profileId='
 // Every tag/attribute, comment and raw-text element remains byte-identical.
 // Anchor labels may change only with explicit block permission; destinations never change. Numeric visible literals remain fixed.
 // Other text outside selected fragments is checked by immutableSlicesIntact.
-export function automaticMarkupIntact(source,candidate,{allowAnchorText=false}={}){
- const signature=html=>{
+export function automaticMarkupIntact(source,candidate,{editableAnchorRanges=[]}={}){
+ const signature=(html,editable)=>{
   const tokens=htmlTokens(html);
-  const anchors=pairs(tokens,'a').map(p=>html.slice(p.start,p.end));
+  const anchors=pairs(tokens,'a').map((p,i)=>editable.has(i)?null:html.slice(p.start,p.end));
   let cursor=0,visible='';
   for(const t of tokens){visible+=html.slice(cursor,t.start)+' ';cursor=t.end;}visible+=html.slice(cursor);
-  return JSON.stringify([tokens.map(t=>t.raw),allowAnchorText?anchors.length:anchors,visible.match(/\d+(?:[.,]\d+)*/gu)??[]]);
+  return JSON.stringify([tokens.map(t=>t.raw),anchors,visible.match(/\d+(?:[.,]\d+)*/gu)??[]]);
  };
- try{return signature(source)===signature(candidate);}catch{return false;}
+ try{
+  const editable=new Set(pairs(htmlTokens(source),'a').flatMap((p,i)=>editableAnchorRanges.some(r=>p.start>=r.start&&p.end<=r.end)?[i]:[]));
+  return signature(source,editable)===signature(candidate,editable);
+ }catch{return false;}
 }

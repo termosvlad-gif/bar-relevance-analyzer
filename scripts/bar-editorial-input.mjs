@@ -115,8 +115,8 @@ export async function compileEditorialPolicy(input,review,report,html,{bestEffor
   const policy={target:input.target,intent:input.intent,
     commercialMatrix:JSON.stringify( input.competitorContext?{review:review.commercialMatrix,observations:input.competitorContext.comparison,note:input.competitorContext.note}:review.commercialMatrix),
     semanticPlan:JSON.stringify(plan),
-    ...(bestEffort?{bestEffort:true,deferredRequirements}:{}),
     evidence:JSON.stringify(input.evidence),protectedFragments:input.protectedFragments,exclusions,maxIterations:input.maxIterations,
+    ...(bestEffort?{bestEffort:true,deferredRequirements}:{}),
     ...(input.quantitativeBlocks!==undefined?{quantitativeBlocks:input.quantitativeBlocks.map(b=>({...b,approvedKeys:[...new Set([...(b.approvedKeys??[]),...plan.filter(r=>r.block===b.id).map(r=>r.key)])]}))}:{})};
   // Confirm the compiled policy is accepted by the original optimizer.
   const prepared=await prepareOptimization(report,html,policy);

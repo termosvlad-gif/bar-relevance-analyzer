@@ -25,5 +25,6 @@ test('automatic mode protects tags, links, numbers, and fixed bytes',()=>{
  assert.equal(immutableSlicesIntact(html,html.replace('var t=','var changed='),blocks),false);
  assert.equal(immutableSlicesIntact(html,html.replace('Select','Book'),blocks),true);
  const legacy=blocks.map(b=>({...b,editableAnchorText:false}));assert.equal(immutableSlicesIntact(html,html.replace('Select','Book'),legacy),false);
+ const mixed=blocks.map(b=>b.id==='why'?{...b,editableAnchorText:false}:b);assert.equal(immutableSlicesIntact(html,html.replace('Select','Book'),mixed),false);
  const outside=html.replace('<body>','<body><a href="/fixed">Fixed link</a>');assert.equal(immutableSlicesIntact(outside,outside.replace('Fixed link','Changed link'),discoverCommercialBlocks(outside).blocks),false);
 });

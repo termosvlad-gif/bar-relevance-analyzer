@@ -38,8 +38,9 @@ function mask(html,selected){
 }
 // Require every immutable byte slice between editable blocks to survive in order.
 export function immutableSlicesIntact(source,candidate,blocks,protectedFragments=[]){
- if(blocks.some(b=>b.preserveMarkup===true)&&!automaticMarkupIntact(source,candidate,{allowAnchorText:blocks.some(b=>b.editableAnchorText===true)}))return false;
  const ranges=validateBlockManifest(source,blocks,protectedFragments);
+ const editableAnchorRanges=ranges.filter(r=>blocks.find(b=>b.id===r.id)?.editableAnchorText===true);
+ if(blocks.some(b=>b.preserveMarkup===true)&&!automaticMarkupIntact(source,candidate,{editableAnchorRanges}))return false;
  const fixed=[];let cursor=0;for(const b of ranges){fixed.push(source.slice(cursor,b.start));cursor=b.end;}fixed.push(source.slice(cursor));
  if(!candidate.startsWith(fixed[0])||!candidate.endsWith(fixed.at(-1)))return false;
  cursor=fixed[0].length;const end=candidate.length-fixed.at(-1).length;
