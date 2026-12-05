@@ -73,7 +73,7 @@ export function editorialCodexProvider(config,run){
   const call=codexStructuredProvider(config,run);
   return batch=>call(batch,classificationSchema,instruction);
 }
-export async function classifyEditorial(root,input,report,html,provider,{batchSize=150,maxCalls=1,resume=false}={}){
+export async function classifyEditorial(root,input,report,html,provider,{batchSize=150,maxCalls=1,resume=false,bestEffort=false}={}){
   if(typeof provider!=="function"||!Number.isSafeInteger(maxCalls)||maxCalls<1||maxCalls>5)
     throw new Error("Explicit editor and invocation limit 1–5 required");
   const fresh=await prepareEditorialInput(report,html,input);
@@ -112,8 +112,8 @@ export async function classifyEditorial(root,input,report,html,provider,{batchSi
     if(!await exists(reviewFile))await save(reviewFile,review);
     else if(!isDeepStrictEqual(await json(reviewFile),review))throw new Error("Saved review changed");
     const deferred=review.decisions.filter(row=>row.decision==="defer");
-    if(deferred.length)return status("editorial-review-required",{deferred:deferred.length,reviewFile});
-    const compiled=await compileEditorialPolicy(input,review,report,html);
+    if(deferred.length&&!bestEffort)return status("editorial-review-required",{deferred:deferred.length,reviewFile});
+    const compiled=await compileEditorialPolicy(input,review,report,html,{bestEffort});
     for(const [name,value] of [["editorial-policy.json",compiled],["policy.json",compiled.policy]]){
       const path=join(root,name);
       if(!await exists(path))await save(path,value);

@@ -26,6 +26,7 @@ function normalizedConfig(config,html){
   }
   return {target:config.target,intent:config.intent,commercialMatrix:config.commercialMatrix,semanticPlan:config.semanticPlan,evidence:config.evidence,
     protectedFragments:[...new Set(config.protectedFragments)],exclusions:config.exclusions,maxIterations,
+    ...(config.bestEffort===true?{bestEffort:true,deferredRequirements:config.deferredRequirements??[]}:{}),
     ...(config.quantitativeBlocks!==undefined?{quantitativeBlocks:config.quantitativeBlocks}:{})};
 }
 function quantitativeRows(report){
@@ -62,7 +63,24 @@ function protectedIntact(prepared,html){
   return prepared.policy.protectedFragments.every(fragment=>occurrences(html,fragment)===occurrences(prepared.sourceHtml,fragment))&&
     (!prepared.policy.quantitativeBlocks||immutableSlicesIntact(prepared.sourceHtml,html,prepared.policy.quantitativeBlocks,prepared.policy.protectedFragments));
 }
-function candidateReasons(current,next){
+export function quantitativePlanStops(prepared){
+  const plan=prepared.quantitativePlan;
+  return Boolean(plan&&!plan.readyForEditorialReview&&(!prepared.policy.bestEffort||plan.failedProbes.length>0));
+}
+// Experimental ranking only; all original metrics, regressions and targets stay visible.
+function candidateScore(v){
+  const score=(key,target)=>Math.min(1,v.metrics[key].after/target);
+  const compliance=Math.min(1,(v.compliance.percent??0)/98);
+  return score('keyTfidfScore',95)+score('weightedCoverage',95)+score('weightedDensity',90)+compliance-v.regressions.length/Math.max(1,v.compliance.totalBaseline)*0.5;
+}
+function candidateReasons(current,next,bestEffort=false){
+  if(bestEffort){
+    const reasons=[];
+    if(!next.completeCorpus)reasons.push('Incomplete corpus');
+    if(next.compliance.unknown>current.compliance.unknown)reasons.push('More unknown frequencies');
+    if(candidateScore(next)<=candidateScore(current))reasons.push('No improvement in measured aggregate target score');
+    return reasons;
+  }
   const reasons=[];
   for(const key of metricKeys)if(next.metrics[key].after<current.metrics[key].after)reasons.push("Metric decreased: "+key);
   if(next.compliance.fulfilled<current.compliance.fulfilled)reasons.push("Fewer original requirements fulfilled");
@@ -83,7 +101,7 @@ export async function optimizeWithProvider(prepared,propose){
   if(typeof propose!=="function")throw new Error("Explicit candidate provider required");
   let best={html:prepared.sourceHtml,report:prepared.baseline,verification:prepared.initial,iteration:0};
   const history=[],measuredCycles=[],seen=new Set([hash(best.html)]);
-  const planBlocked=Boolean(prepared.quantitativePlan&&!prepared.quantitativePlan.readyForEditorialReview);
+  const planBlocked=quantitativePlanStops(prepared);
   for(let iteration=1;iteration<=prepared.policy.maxIterations;iteration++){
     if(planBlocked||best.verification.numericalTargetsMet)break;
     const candidate=await propose({task:prepared.task,iteration,currentHtml:best.html,verification:best.verification,history:history.slice()});
@@ -99,7 +117,7 @@ export async function optimizeWithProvider(prepared,propose){
     try{measured=await verifySiteDraft(prepared.baseline,candidate.html,prepared.policy.exclusions);}
     catch{history.push({iteration,draftSha256,accepted:false,reasons:["BAR verification failed"]});continue;}
     measuredCycles.push({iteration,verification:measured.verification});
-    const reasons=candidateReasons(best.verification,measured.verification);
+    const reasons=candidateReasons(best.verification,measured.verification,prepared.policy.bestEffort===true);
     const accepted=reasons.length===0;
     history.push({iteration,draftSha256,rationale:candidate.rationale,accepted,reasons,
       metrics:measured.verification.metrics,compliance:measured.verification.compliance.percent,
@@ -108,7 +126,8 @@ export async function optimizeWithProvider(prepared,propose){
   }
   const diagnostics=measuredCycles.length>0&&measuredCycles.length<=2?diagnoseEditorialCycles({baseline:prepared.initial,cycles:measuredCycles.map(c=>c.verification)}):null;
   return {best,history,diagnostics,summary:{format:"bar-optimization-result-v1",taskId:prepared.task.taskId,snapshotId:prepared.task.snapshotId,
-    quantitativePlanRequired:Boolean(prepared.quantitativePlan),quantitativePlanBlocked:planBlocked,quantitativeBlockers:prepared.quantitativePlan?.blockers.length??0,measuredIterations:measuredCycles.map(c=>c.iteration),
+    ...(prepared.policy.bestEffort?{bestEffort:true,deferredRequirements:prepared.policy.deferredRequirements,selectionScore:candidateScore(best.verification)}:{}),
+     quantitativePlanRequired:Boolean(prepared.quantitativePlan),quantitativePlanBlocked:planBlocked,quantitativeBlockers:prepared.quantitativePlan?.blockers.length??0,measuredIterations:measuredCycles.map(c=>c.iteration),
     selectedIteration:best.iteration,selectedSha256:hash(best.html),numericalTargetsMet:best.verification.numericalTargetsMet,
     status:planBlocked?"quantitative-plan-blocked":best.iteration?"candidate-for-editorial-review":"source-retained",editorialReviewRequired:true,publicationAuthorized:false,
     unchecked:checks,iterations:history.length}};

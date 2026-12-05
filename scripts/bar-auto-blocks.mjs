@@ -42,21 +42,21 @@ export function discoverCommercialBlocks(html,{protectedFragments=[],profileId='
   check(found.length===1,'Unsupported city template: missing or duplicate '+id);
   const p=found[0],fragment=html.slice(p.start,p.end);
   check(!/<(?:script|style|iframe|form|input|select|textarea|lr-whitelabel|template|object|embed)\b/iu.test(fragment),'Interactive block must remain immutable: '+id);
-  blocks.push({id,label,fragment,zones:['headings','text'],additionBudget:{headings:6,text:30},approvedKeys:[],preserveMarkup:true});
+  blocks.push({id,label,fragment,zones:['headings','text','anchors'],additionBudget:{headings:6,text:30,anchors:12},approvedKeys:[],preserveMarkup:true,editableAnchorText:true});
  }
  validateBlockManifest(html,blocks,protectedFragments);
- return {format:'bar-auto-block-map-v1',profileId,blocks,note:'Known city template only. Title and eleven approved content sections; H1, catalog, CTA, navigation, all markup, links and numeric literals protected. Budgets are conservative row-addition limits, not proven word capacity. No fact or new key approval.'};
+ return {format:'bar-auto-block-map-v1',profileId,blocks,note:'Known city template only. Title and eleven approved content sections; H1, catalog, CTA, navigation, all tags and attributes, link destinations and numeric literals protected. Existing anchor labels inside approved content sections may be edited. Budgets are conservative row-addition limits, not proven word capacity. No fact or new key approval.'};
 }
-// In automatic mode every tag/attribute, comment, raw-text element and full anchor
-// remains byte-identical. Numeric visible literals cannot be replaced or invented.
+// Every tag/attribute, comment and raw-text element remains byte-identical.
+// Anchor labels may change only with explicit block permission; destinations never change. Numeric visible literals remain fixed.
 // Other text outside selected fragments is checked by immutableSlicesIntact.
-export function automaticMarkupIntact(source,candidate){
+export function automaticMarkupIntact(source,candidate,{allowAnchorText=false}={}){
  const signature=html=>{
   const tokens=htmlTokens(html);
   const anchors=pairs(tokens,'a').map(p=>html.slice(p.start,p.end));
   let cursor=0,visible='';
   for(const t of tokens){visible+=html.slice(cursor,t.start)+' ';cursor=t.end;}visible+=html.slice(cursor);
-  return JSON.stringify([tokens.map(t=>t.raw),anchors,visible.match(/\d+(?:[.,]\d+)*/gu)??[]]);
+  return JSON.stringify([tokens.map(t=>t.raw),allowAnchorText?anchors.length:anchors,visible.match(/\d+(?:[.,]\d+)*/gu)??[]]);
  };
  try{return signature(source)===signature(candidate);}catch{return false;}
 }

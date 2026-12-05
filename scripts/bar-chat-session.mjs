@@ -2,7 +2,7 @@ import { readFile, mkdir, writeFile, rename, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
-import { prepareOptimization, evaluateProposals } from "./bar-optimize.mjs";
+import { prepareOptimization, evaluateProposals, quantitativePlanStops } from "./bar-optimize.mjs";
 import { exportOffline } from "./bar-offline.mjs";
 
 const digest=value=>createHash("sha256").update(typeof value==="string"?value:JSON.stringify(value)).digest("hex");
@@ -24,6 +24,7 @@ function makeRequest(prepared,result,round){
     commercialMatrix:task.policy.commercialMatrix,semanticPlan:task.policy.semanticPlan,evidence:task.policy.evidence,
     protectedFragments:task.policy.protectedFragments,
     currentHtml:selected.html,
+    ...(task.policy.bestEffort?{bestEffort:true,deferredRequirements:task.policy.deferredRequirements,planningBlockers:prepared.quantitativePlan?.blockers??[]} : {}),
     ...(prepared.quantitativePlan?{quantitativePlan:{manifest:prepared.quantitativePlan.manifest.map(({id,label,zones,start,end})=>({id,label,zones,start,end})),rows:prepared.quantitativePlan.rows.filter(r=>!r.excluded).map(r=>({id:r.id,min:r.min,max:r.max,current:r.current,immutable:r.immutable,target:r.target,blocks:r.blocks.filter(b=>b.allocations.length).map(b=>({id:b.id,allocations:b.allocations}))})),note:prepared.quantitativePlan.note}}:{}),
     metrics:v.metrics,thresholds:v.thresholds,
     requirements:v.compliance.rows,
@@ -34,6 +35,7 @@ function makeRequest(prepared,result,round){
       "Используй только подтвержденные факты. Сохрани условия, ссылки, каталог, защищенные фрагменты и коммерческий смысл.",
       "Сначала фразы, затем леммы. Работай со всем HTML; исключения и исходные диапазоны не меняй.",
       "При наличии quantitativePlan меняй только указанные блоки; используй конкретные целевые частоты. При втором проходе сохраняй все уже выполненные строки текущего отчёта.",
+      ...(task.policy.bestEffort?["Это экспериментальный кандидат: выполни максимум совместимых требований; отложенные и нераспределённые строки не исключены из оценки. Не выдумывай модели, цены, ссылки или факты; не останавливай работу только из-за невозможности выполнить отдельную строку. Не меняй адреса ссылок и HTML-теги. Меняй текст анкоров только в блоках с зоной anchors. Не пытайся улучшить числа скрытым текстом. Сохрани коммерческую полезность и явно объясни нерешённые требования."]:[]),
       "Не публикуй и не вызывай внешние сервисы. Верни один полный HTML и обоснование правок либо stop с причиной.",
       "Не заявляй измеренные метрики: БАР пересчитает их локально. Ответ должен быть только JSON."
     ],
@@ -66,7 +68,7 @@ async function reconstruct(state){
 }
 
 function statusFor(prepared,evaluated,stopReason){
-  const planBlocked=Boolean(prepared.quantitativePlan&&!prepared.quantitativePlan.readyForEditorialReview);
+  const planBlocked=quantitativePlanStops(prepared);
   const done=planBlocked||Boolean(stopReason)||evaluated.best.verification.numericalTargetsMet||
     evaluated.history.length>=prepared.policy.maxIterations;
   return {...evaluated.summary,done,nextRound:done?null:evaluated.history.length+1,

@@ -8,7 +8,7 @@ const html='<html><head><title>Rental</title><script>var t="<section id=why>";</
 test('discovers exactly twelve byte-identical city fragments; leaves catalog protected',()=>{
  const map=discoverCommercialBlocks(html,{protectedFragments:['id="catalog"']});
  assert.deepEqual(map.blocks.map(x=>x.id),['title',...ids]);assert.equal(map.blocks[1].fragment,section('why'));
- assert.ok(map.blocks.every(b=>b.preserveMarkup&&!b.zones.includes('anchors')));
+ assert.ok(map.blocks.every(b=>b.preserveMarkup));assert.ok(map.blocks.slice(1).every(b=>b.zones.includes('anchors')&&b.editableAnchorText));
  assert.equal(immutableSlicesIntact(html,html.replace('Rental','Car rental'),map.blocks),true);
 });
 test('fails closed for unknown templates, missing or duplicate sections and interactive editable content',()=>{
@@ -21,6 +21,9 @@ test('fails closed for unknown templates, missing or duplicate sections and inte
 test('automatic mode protects tags, links, numbers, and fixed bytes',()=>{
  const blocks=discoverCommercialBlocks(html).blocks;
  assert.equal(automaticMarkupIntact(html,html.replace('Test 27','Rental 27')),true);
- for(const candidate of [html.replace('27 €','99 €'),html.replace('Select','Book'),html.replace('href="#catalog"','href="/elsewhere"'),html.replace('<h2>why','<h3>why').replace('why</h2>','why</h3>'),html.replace('country="109"','country="110"')])assert.equal(immutableSlicesIntact(html,candidate,blocks),false);
+ for(const candidate of [html.replace('27 €','99 €'),html.replace('href="#catalog"','href="/elsewhere"'),html.replace('<h2>why','<h3>why').replace('why</h2>','why</h3>'),html.replace('country="109"','country="110"')])assert.equal(immutableSlicesIntact(html,candidate,blocks),false);
  assert.equal(immutableSlicesIntact(html,html.replace('var t=','var changed='),blocks),false);
+ assert.equal(immutableSlicesIntact(html,html.replace('Select','Book'),blocks),true);
+ const legacy=blocks.map(b=>({...b,editableAnchorText:false}));assert.equal(immutableSlicesIntact(html,html.replace('Select','Book'),legacy),false);
+ const outside=html.replace('<body>','<body><a href="/fixed">Fixed link</a>');assert.equal(immutableSlicesIntact(outside,outside.replace('Fixed link','Changed link'),discoverCommercialBlocks(outside).blocks),false);
 });

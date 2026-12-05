@@ -72,7 +72,7 @@ export async function prepareEditorialInput(report,html,{target,intent,evidence,
     commercialMatrix:factors.map(([id,label])=>({id,label,state:"unreviewed",evidenceRefs:[],action:""})),
     semanticRows:rows,rules,publicationAuthorized:false};
 }
-export async function compileEditorialPolicy(input,review,report,html){
+export async function compileEditorialPolicy(input,review,report,html,{bestEffort=false}={}){
   if(input?.format!=="bar-editorial-input-v1"||review?.format!=="bar-editorial-review-v1"||review.inputId!==input.id)
     throw new Error("Review must match the original editorial input");
   // Rebuild input rather than trusting editable JSON fields.
@@ -90,13 +90,17 @@ export async function compileEditorialPolicy(input,review,report,html){
   }
   if(matrixSeen.size!==matrixIds.size)throw new Error("Commercial matrix incomplete");
   const pending=input.semanticRows.filter(row=>row.action!=="retain"),byId=new Map(pending.map(row=>[row.id,row]));
-  const seen=new Set(),exclusions=[],plan=[];
+  const seen=new Set(),exclusions=[],plan=[],deferredRequirements=[];
   for(const row of review.decisions){
     const base=byId.get(row?.id);
     if(!base||seen.has(row.id)||!["apply","exclude","defer"].includes(row.decision)||
       !nonempty(row.reason)||!["P1","P2","P3","X"].includes(row.priority))throw new Error("Invalid semantic decision");
     seen.add(row.id);
-    if(row.decision==="defer")throw new Error("Resolve deferred recommendations before optimization");
+    if(row.decision==="defer"){
+      if(!bestEffort)throw new Error("Resolve deferred recommendations before optimization");
+      if(row.block!==""||row.target!==0)throw new Error("Invalid deferred decision");
+      deferredRequirements.push({id:row.id,reason:row.reason,zone:base.zone,term:base.term,priority:row.priority});continue;
+    }
     if(row.decision==="exclude"){
       if(base.keyMark==="Ключ")throw new Error("Exact target keyword cannot be excluded automatically");
       exclusions.push({id:row.id,reason:row.reason});
@@ -111,12 +115,13 @@ export async function compileEditorialPolicy(input,review,report,html){
   const policy={target:input.target,intent:input.intent,
     commercialMatrix:JSON.stringify( input.competitorContext?{review:review.commercialMatrix,observations:input.competitorContext.comparison,note:input.competitorContext.note}:review.commercialMatrix),
     semanticPlan:JSON.stringify(plan),
+    ...(bestEffort?{bestEffort:true,deferredRequirements}:{}),
     evidence:JSON.stringify(input.evidence),protectedFragments:input.protectedFragments,exclusions,maxIterations:input.maxIterations,
     ...(input.quantitativeBlocks!==undefined?{quantitativeBlocks:input.quantitativeBlocks.map(b=>({...b,approvedKeys:[...new Set([...(b.approvedKeys??[]),...plan.filter(r=>r.block===b.id).map(r=>r.key)])]}))}:{})};
   // Confirm the compiled policy is accepted by the original optimizer.
   const prepared=await prepareOptimization(report,html,policy);
   return {format:"bar-editorial-policy-v1",inputId:input.id,policy,
-    summary:{applicable:plan.length,excluded:exclusions.length,quantitativePlanBlocked:Boolean(prepared.quantitativePlan&&!prepared.quantitativePlan.readyForEditorialReview),unverifiedFactors:review.commercialMatrix.filter(x=>x.state==="unverified").length},
+    summary:{applicable:plan.length+deferredRequirements.length,deferred:deferredRequirements.length,excluded:exclusions.length,quantitativePlanBlocked:Boolean(prepared.quantitativePlan&&!prepared.quantitativePlan.readyForEditorialReview),unverifiedFactors:review.commercialMatrix.filter(x=>x.state==="unverified").length},
     publicationAuthorized:false};
 }
 

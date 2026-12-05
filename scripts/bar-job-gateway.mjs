@@ -15,7 +15,7 @@ async function body(req){
  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 const auth=(req,token)=>{const a=Buffer.from(req.headers.authorization??""),b=Buffer.from("Bearer "+token);return a.length===b.length&&timingSafeEqual(a,b);};
-const downloads=new Map([["snapshot.json","baseline/snapshot.json"],["report.json","baseline/report.json"],["bar-brief.md","baseline/bar-brief.md"],["terms.csv","baseline/terms.csv"],["ngrams.csv","baseline/ngrams.csv"],["editorial-input.json","editorial-input.json"]]);
+const downloads=new Map([["snapshot.json","baseline/snapshot.json"],["report.json","baseline/report.json"],["bar-brief.md","baseline/bar-brief.md"],["terms.csv","baseline/terms.csv"],["ngrams.csv","baseline/ngrams.csv"],["editorial-input.json","editorial-input.json"],["classification-review.json","classification/review.json"]]);
 export function createJobGateway({root,token,upstreamPort=3002,launch}){
  if(!root||typeof token!=="string"||token.length<32)throw Error("Private storage and strong BAR_JOBS_TOKEN required");
  const active=new Map(),starting=new Set();
@@ -54,12 +54,18 @@ export function createJobGateway({root,token,upstreamPort=3002,launch}){
     if(req.method==="POST"&&action==="resume"){
      if(!["blocked","cancelled"].includes(job.status)||active.has(id)||starting.has(id)||await exists(join(dir,"worker.lock")))return json(res,409,{error:"Job cannot safely resume"});
      if(!await exists(join(dir,"pipeline","ready.json"))&&!(job.status==="cancelled"&&!await exists(join(dir,"pipeline"))))return json(res,409,{error:"No complete checkpoint; no automatic repeat"});
-     if(job.reason!=="AI_PROVIDER_NOT_CONFIGURED"&&job.status!=="cancelled"&&job.reason!=="classification-invocation-limit")return json(res,409,{error:"Unresolved checkpoint requires review"});
+     if(job.reason!=="AI_PROVIDER_NOT_CONFIGURED"&&job.status!=="cancelled"&&job.reason!=="classification-invocation-limit"&&job.reason!=="classification-editorial-review-required")return json(res,409,{error:"Unresolved checkpoint requires review"});
      await rm(join(dir,"cancel-requested"),{force:true});await start(id);
      return json(res,202,{job:await getStoredJob(root,id)});
     }
     if(req.method==="GET"&&action?.startsWith("files/")){
-     const name=action.slice(6),file=downloads.get(name);if(!file)return json(res,404,{error:"Unknown artifact"});
+     const name=action.slice(6);let file=downloads.get(name);
+     const round=job.result?.reportRound;
+     if(typeof round==="string"&&/^round-0[0-3]$/u.test(round)){
+      const final=new Map([["final-verification.json","verification.json"],["final-report.json","report.json"],["final-html.txt","selected-html.txt"],["iterations.json","iterations.json"],["quantitative-plan.json","quantitative-plan.json"]]);
+      if(final.has(name))file=join("session",round,final.get(name));
+     }
+     if(!file)return json(res,404,{error:"Unknown artifact"});
      const path=join(dir,"pipeline",file),meta=await stat(path);if(!meta.isFile()||meta.size>60_000_000)return json(res,404,{error:"Artifact unavailable"});
      res.writeHead(200,{"Content-Type":"application/octet-stream","Content-Disposition":'attachment; filename="'+name+'"',"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"});return res.end(await readFile(path));
     }

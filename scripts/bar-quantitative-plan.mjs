@@ -22,6 +22,7 @@ export function validateBlockManifest(html,blocks,protectedFragments=[]){
   const start=html.indexOf(b.fragment);check(start>=0&&html.indexOf(b.fragment,start+1)<0,'Block must match exactly once: '+b.id);
   check(Array.isArray(b.zones)&&b.zones.length&&new Set(b.zones).size===b.zones.length&&b.zones.every(z=>physical.includes(z)),'Explicit physical zones required: '+b.id);
   check(b.additionBudget&&b.zones.every(z=>integer(b.additionBudget[z]))&&Object.keys(b.additionBudget).every(z=>b.zones.includes(z)),'Explicit zone addition budgets required: '+b.id);
+  check(b.editableAnchorText!==true||(b.preserveMarkup===true&&b.zones.includes('anchors')),'Anchor editing requires explicit markup protection');
   check(Array.isArray(b.approvedKeys??[])&&(b.approvedKeys??[]).every(k=>typeof k==='string'&&k.trim()),'Invalid approved keys');
   const end=start+b.fragment.length;
   for(const p of protectedFragments){let i=html.indexOf(p);while(i>=0){check(end<=i||start>=i+p.length,'Editable block overlaps protected fragment: '+b.id);i=html.indexOf(p,i+1);}}
@@ -37,7 +38,7 @@ function mask(html,selected){
 }
 // Require every immutable byte slice between editable blocks to survive in order.
 export function immutableSlicesIntact(source,candidate,blocks,protectedFragments=[]){
- if(blocks.some(b=>b.preserveMarkup===true)&&!automaticMarkupIntact(source,candidate))return false;
+ if(blocks.some(b=>b.preserveMarkup===true)&&!automaticMarkupIntact(source,candidate,{allowAnchorText:blocks.some(b=>b.editableAnchorText===true)}))return false;
  const ranges=validateBlockManifest(source,blocks,protectedFragments);
  const fixed=[];let cursor=0;for(const b of ranges){fixed.push(source.slice(cursor,b.start));cursor=b.end;}fixed.push(source.slice(cursor));
  if(!candidate.startsWith(fixed[0])||!candidate.endsWith(fixed.at(-1)))return false;

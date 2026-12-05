@@ -19,10 +19,13 @@ async function refresh(){
  for(const j of jobs){
   const a=document.createElement("article");a.append(node("strong",j.targetUrl),node("p",j.status+" · "+j.stage+(j.cancelRequested?" · отмена запрошена":"")),node("p",j.reason??""),node("p","ID: "+j.id+" · Snapshot: "+j.snapshotId),node("p",j.queries.join(" | ")));
   if(j.baselineSummary)a.append(node("pre",JSON.stringify(j.baselineSummary,null,2)));
+  if(j.result)a.append(node("pre",JSON.stringify(j.result,null,2)));
   if(["queued","running"].includes(j.status))a.append(button("Отменить",()=>api("/"+j.id+"/cancel","POST")));
-  if(["blocked","cancelled"].includes(j.status))a.append(button("Продолжить",()=>api("/"+j.id+"/resume","POST")));
+  if(j.status==="cancelled"||j.status==="blocked"&&["AI_PROVIDER_NOT_CONFIGURED","classification-invocation-limit","classification-editorial-review-required"].includes(j.reason))a.append(button("Продолжить",()=>api("/"+j.id+"/resume","POST")));
   if(j.accounting)a.append(node("p","XMLRiver: "+j.accounting.xmlriverAttemptsThisPreparation+" · HTTP: "+j.accounting.directAttemptsThisPreparation));
   for(const name of ["snapshot.json","report.json","bar-brief.md","terms.csv","ngrams.csv","editorial-input.json"])a.append(button(name,()=>download(j.id,name)));
+  if(j.reason==="classification-editorial-review-required"||j.result?.deferredCount!==null&&j.result?.deferredCount!==undefined)a.append(button("classification-review.json",()=>download(j.id,"classification-review.json")));
+  if(j.result?.reportRound)for(const name of ["final-verification.json","final-report.json","final-html.txt","iterations.json","quantitative-plan.json"])a.append(button(name,()=>download(j.id,name)));
   container.append(a);
  }
  if(!jobs.length)container.append(node("p","Сохранённых заданий пока нет."));

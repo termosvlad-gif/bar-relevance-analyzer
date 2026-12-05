@@ -68,5 +68,9 @@ test("interrupted classification never repeats model call and deferred rows bloc
     while(result.state==="invocation-limit")result=await classifyEditorial(root,input,report,html,response,{batchSize:300,maxCalls:5,resume:true});
     assert.equal(result.state,"editorial-review-required");
     await assert.rejects(()=>readFile(join(root,"policy.json")),/ENOENT/);
+    const resumed=await classifyEditorial(root,input,report,html,()=>assert.fail("reuse saved decisions"),{batchSize:300,maxCalls:5,resume:true,bestEffort:true});
+    assert.equal(resumed.state,"policy-compiled");assert.equal(resumed.attempts,0);
+    const policy=JSON.parse(await readFile(resumed.policyFile,"utf8"));
+    assert.equal(policy.bestEffort,true);assert.equal(policy.deferredRequirements.length,1);assert.equal(policy.exclusions.length,0);
   }finally{await rm(temp,{recursive:true,force:true});}
 });
