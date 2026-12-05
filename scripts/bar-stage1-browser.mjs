@@ -56,6 +56,16 @@ try{
   await query.fill("аренда автомобилей");
   await page.getByPlaceholder("https://example.com/page",{exact:true}).first().fill("https://example.com/test");
   await page.getByText("Ключи для анализа",{exact:true}).locator("..").locator("textarea").fill("аренда автомобилей\nпрокат машин");
+  await page.getByTestId("workspace-status").getByText("Рабочее состояние сохранено в этом браузере",{exact:true}).waitFor();
+  await page.waitForFunction(async () => {
+    const db = await new Promise((resolve,reject)=>{const r=indexedDB.open("bar-analyzer-workspace-v1",1);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+    const stored = await new Promise(resolve=>{const r=db.transaction("state").objectStore("state").get("current");r.onsuccess=()=>resolve(r.result);});
+    db.close(); return stored?.serpQuery==="аренда автомобилей" && stored?.ownPage?.url==="https://example.com/test" && stored?.analysisKeys==="аренда автомобилей\nпрокат машин";
+  });
+  await page.reload({waitUntil:"domcontentloaded"});
+  await page.waitForFunction(()=>document.querySelector('input[placeholder="Например: seo курсы"]')?.value==="аренда автомобилей");
+  assert.equal(await page.getByPlaceholder("https://example.com/page",{exact:true}).first().inputValue(),"https://example.com/test");
+  checkpoints.push("form persisted after reload");
   checkpoints.push("form");
   await page.screenshot({path:evidence("form.png"),fullPage:true});
   const first=await reportResponse(()=>page.locator('input[type=file][accept*="json"]').setInputFiles(fixture));
@@ -76,6 +86,23 @@ try{
   await download("terms.csv",page.getByRole("button",{name:"Скачать CSV",exact:true}).first(),/Лемма/);
   await page.screenshot({path:evidence("report.png"),fullPage:true});
   checkpoints.push("MD and CSV exports");
+  await page.waitForFunction(async () => {
+    const db=await new Promise((resolve,reject)=>{const r=indexedDB.open("bar-analyzer-workspace-v1",1);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+    const saved=await new Promise(resolve=>{const r=db.transaction("state").objectStore("state").get("current");r.onsuccess=()=>resolve(r.result);});
+    db.close(); return saved?.draftHtml?.includes("never-fetch.invalid") && saved?.previousSummary && !("xmlKey" in saved) && !("xmlUser" in saved);
+  });
+  await page.reload({waitUntil:"domcontentloaded"});
+  await page.getByRole("heading",{name:"ТЗ для страницы",exact:true}).waitFor();
+  assert.equal(await page.getByPlaceholder("Вставьте полный HTML документа",{exact:true}).inputValue(),html);
+  await page.getByText("До / после (последняя проверка)",{exact:true}).waitFor();
+  await page.getByText("История анализов",{exact:true}).waitFor();
+  const choices=page.getByText("История анализов",{exact:true}).locator("..").locator("select");
+  assert.ok(await choices.locator("option").count()>=3);
+  checkpoints.push("report draft comparison and history persisted");
+  await choices.selectOption({index:2});
+  await page.getByRole("button",{name:"Восстановить из истории",exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('textarea[placeholder="Вставьте полный HTML документа"]')?.value==="");
+  checkpoints.push("history replay without search");
   const editor=await page.goto(origin+"/editor",{waitUntil:"domcontentloaded",timeout:120000});
   assert.ok(editor?.ok(),"editor HTTP "+editor?.status());
   await page.getByRole("button",{name:/^Разобрать ТЗ/}).waitFor();

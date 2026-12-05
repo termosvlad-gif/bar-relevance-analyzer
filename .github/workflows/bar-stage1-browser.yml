@@ -1,7 +1,7 @@
 name: BAR Stage 1 browser acceptance
 on:
   push:
-    branches: [bar-stage1-browser-recovery, bar-seo-headless-codex]
+    branches: [bar-stage1-browser-recovery, bar-seo-headless-codex, bar-stage1-workspace-persistence]
   workflow_dispatch:
 permissions:
   contents: read

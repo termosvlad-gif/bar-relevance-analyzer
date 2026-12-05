@@ -12,6 +12,7 @@ import { LANGUAGE_OPTIONS, languageCapability } from "@/lib/language-support";
 import type { XmlRiverRegion } from "@/lib/xmlriver-regions";
 import { NGRAM_CSV_COLUMNS, TERM_CSV_COLUMNS, reportCsv } from "@/lib/report-csv";
 import { ZONES, countUp, ngramKeyMark, termsForZone, ngramsForZone, buildPageBrief, type SearchEngine, type Device, type StatusValue, type ZoneKey, type TermRow, type CloudWord, type ComparisonProfile, type AnalysisResult } from "@/lib/report-view";
+import { loadWorkspace, saveWorkspace, loadHistory, type Workspace, type HistoryItem } from "@/lib/analyzer-workspace";
 import styles from "./analyzer.module.css";
 
 type InputMode = "url" | "text";
@@ -379,6 +380,10 @@ export default function AnalyzerPage() {
   const [ngramSort, setNgramSort] = useState<SortState<NgramSortKey>>({ key: "importance", direction: "desc" });
   const [documentSort, setDocumentSort] = useState<SortState<DocumentSortKey>>({ key: "keyTfidfScore", direction: "desc" });
   const [briefCopied, setBriefCopied] = useState(false);
+  const [workspaceReady, setWorkspaceReady] = useState(false);
+  const [workspaceStatus, setWorkspaceStatus] = useState("Восстанавливаем рабочее состояние…");
+  const [history, setHistory] = useState<HistoryItem[]>([]);
+  const [historyId, setHistoryId] = useState("");
   const xmlCredentialsLoaded = useRef(false);
   const stopDrafts = useRef<Record<string, { words: string; phrases: string }>>({
     ru: INITIAL_STOP_TERMS,
@@ -393,8 +398,18 @@ export default function AnalyzerPage() {
     setStopPhrases(nextStops.phrases);
   };
 
+  const restoreWorkspace = (saved: Workspace) => {
+    setSerpQuery(saved.serpQuery); setAnalysisKeys(saved.analysisKeys);
+    setLanguage(saved.language); setEngine(saved.engine); setCountryCode(saved.countryCode);
+    setRegion(saved.region); setDevice(saved.device); setCompetitorCount(saved.competitorCount);
+    setStopWords(saved.stopWords); setStopPhrases(saved.stopPhrases); setOwnPage(saved.ownPage);
+    setResult(saved.result); setDraftHtml(saved.draftHtml); setPreviousSummary(saved.previousSummary);
+    setError("");
+  };
+
   useEffect(() => {
-    queueMicrotask(() => {
+    let active = true;
+    queueMicrotask(async () => {
       // Purge credentials saved by older releases. XMLRiver access now lives
       // only for the lifetime of this browser tab.
       try { localStorage.removeItem(XMLRIVER_STORAGE_KEY); } catch { /* Storage can be unavailable in hardened browsers. */ }
@@ -404,6 +419,17 @@ export default function AnalyzerPage() {
         setXmlKey(typeof saved.key === "string" ? saved.key : "");
       } catch { try { sessionStorage.removeItem(XMLRIVER_STORAGE_KEY); } catch { /* Keep credentials in memory only. */ } }
       finally { xmlCredentialsLoaded.current = true; }
+      try {
+        const saved = await loadWorkspace();
+        if (!active) return;
+        setHistory(saved.history);
+        if (saved.current) {
+          restoreWorkspace(saved.current);
+          setWorkspaceReady(true);
+          return;
+        }
+      } catch { /* Legacy tab report remains a fallback if IndexedDB is unavailable. */ }
+      if (!active) return;
       try {
         const rawStored = sessionStorage.getItem(REPORT_STORAGE_KEY);
         const stored = JSON.parse(rawStored || "null") as StoredReport | null;
@@ -419,14 +445,41 @@ export default function AnalyzerPage() {
           setStopWords(typeof stored?.stopWords === "string" ? stored.stopWords : Array.isArray(restoredStopWords) ? restoredStopWords.join("\n") : "");
           setStopPhrases(typeof stored?.stopPhrases === "string" ? stored.stopPhrases : Array.isArray(restoredStopPhrases) ? restoredStopPhrases.join("\n") : "");
           setEngine(report.meta.engine || "yandex"); setRegion(report.meta.region || ""); setDevice(report.meta.device || "desktop");
+          setCompetitorCount(report.meta.competitorsRequested || report.meta.competitorsAnalyzed);
+          const own = (report.snapshot as { own?: { name?: string; url?: string } } | null)?.own;
+          if (own) setOwnPage({ name: own.name || "Наша страница", mode: "url", url: own.url || "", text: "" });
         }
-      } catch { sessionStorage.removeItem(REPORT_STORAGE_KEY); sessionStorage.removeItem(LEGACY_REPORT_STORAGE_KEY); }
+      } catch { /* Storage can be disabled. */ }
+      setWorkspaceReady(true);
     });
     fetch("/api/search-competitors").then((response) => response.json()).then((data: { serverConfigured?: boolean; firecrawlConfigured?: boolean }) => {
       setServerConfigured(Boolean(data.serverConfigured));
       setFirecrawlConfigured(Boolean(data.firecrawlConfigured));
     }).catch(() => { setServerConfigured(false); setFirecrawlConfigured(false); });
+    return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    if (!workspaceReady) return;
+    let active = true;
+    const saved: Workspace = { version: 1, serpQuery, analysisKeys, language, engine, countryCode, region, device, competitorCount, stopWords, stopPhrases, ownPage, result, draftHtml, previousSummary };
+    void saveWorkspace(saved).then(items => {
+      if (active) { setHistory(items); setWorkspaceStatus("Рабочее состояние сохранено в этом браузере"); }
+    }).catch(() => {
+      if (active) setWorkspaceStatus("Не удалось сохранить состояние. Скачайте Snapshot, чтобы не потерять отчёт.");
+    });
+    return () => { active = false; };
+  }, [workspaceReady, serpQuery, analysisKeys, language, engine, countryCode, region, device, competitorCount, stopWords, stopPhrases, ownPage, result, draftHtml, previousSummary]);
+
+  const restoreHistory = async () => {
+    if (!historyId || loading) return;
+    try {
+      const saved = await loadHistory(historyId);
+      if (!saved) throw new Error("Сохранённый анализ недоступен");
+      restoreWorkspace(saved);
+      setHistoryId("");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Не удалось восстановить анализ"); }
+  };
   useEffect(() => {
     if (!xmlCredentialsLoaded.current) return;
     try {
@@ -500,7 +553,7 @@ export default function AnalyzerPage() {
 
   const ownReady = ownPage.mode === "url" ? ownPage.url.trim() : ownPage.text.trim();
   const credentialsReady = serverConfigured === true || Boolean(xmlUser.trim() && xmlKey.trim());
-  const canAnalyze = Boolean(serpQuery.trim() && region.trim() && ownReady && credentialsReady && !loading);
+  const canAnalyze = Boolean(workspaceReady && serpQuery.trim() && region.trim() && ownReady && credentialsReady && !loading);
   const currentKeys = useMemo(() => parseKeys(analysisKeys, result?.meta.serpQuery || serpQuery), [analysisKeys, result?.meta.serpQuery, serpQuery]);
   const snapshotIsCurrent = isCurrentSnapshot(result?.snapshot);
   const zoneTerms = useMemo(() => termsForZone(result, activeZone), [result, activeZone]);
@@ -618,7 +671,7 @@ export default function AnalyzerPage() {
       setResult(data); setSerpQuery(data.meta.serpQuery); setAnalysisKeys(data.meta.queries.join("\n"));
       setLanguage(data.meta.language); setStopWords(words); setStopPhrases(phrases);
       setEngine(data.meta.engine || "yandex"); setRegion(data.meta.region || ""); setDevice(data.meta.device || "desktop");
-      setCompetitorCount(data.meta.competitorsAnalyzed);
+      setCompetitorCount(data.meta.competitorsRequested || data.meta.competitorsAnalyzed);
       setOwnPage({ name: snapshot.own.name, mode: "url", url: snapshot.own.url, text: "" });
       setPreviousSummary(null); setDraftHtml("");
       setActiveZone("all"); setTermPage(1); setNgramZone("all"); setNgramPage(1); setCloudZone("all");
@@ -733,20 +786,24 @@ export default function AnalyzerPage() {
 
     <div className={styles.shell}>
       <section className={styles.card} aria-label="Сохранённый корпус">
+        <p role="status" data-testid="workspace-status">{workspaceStatus}</p>
+        <small>До пяти последних отчётов и черновик сохраняются локально. Ключи API не сохраняются здесь. Данные другого браузера или адреса сервиса требуют импорта Snapshot.</small>
+        {history.length > 0 && <><label className={styles.field}><span>История анализов</span><select className={styles.input} value={historyId} onChange={event => setHistoryId(event.target.value)}><option value="">Выберите сохранённый отчёт</option>{history.map(item => <option key={item.id} value={item.id}>{item.query} · {new Date(item.savedAt).toLocaleString("ru-RU")}</option>)}</select></label><button className={styles.exportButton} type="button" disabled={!historyId || loading} onClick={() => void restoreHistory()}>Восстановить из истории</button></>}
+        {!workspaceReady && <p>Загружаем сохранённые данные…</p>}
         <label className={styles.field}><span>Импорт корпуса JSON (без XMLRiver)</span>
-          <input type="file" accept=".json,application/json" disabled={loading} onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void importSnapshot(file); }} />
+          <input type="file" accept=".json,application/json" disabled={loading || !workspaceReady} onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void importSnapshot(file); }} />
           <small>Выберите ранее экспортированный файл bar-snapshot.json.</small>
         </label>
         {result && <button className={styles.exportButton} type="button" onClick={exportSnapshot} disabled={loading || !snapshotIsCurrent}>Скачать Snapshot JSON</button>}
       </section>
-      {!result && <>
+      {workspaceReady && !result && <>
         <section className={styles.intro}><span className={styles.eyebrow}>Мультиязычный семантический анализ</span><h1>Сравните страницу с реальными конкурентами из поиска</h1><p>Запрос выдачи определяет конкурентов. Ключи анализа и списки исключений можно менять после расчёта — повторно искать и загружать страницы не потребуется.</p></section>
         <form className={styles.form} onSubmit={submit}>
           <section className={styles.card}>
             <div className={styles.cardHead}><div><span className={styles.step}>01 · Корпус</span><h2>Запрос для поиска конкурентов</h2></div><span className={styles.subtle}>количество задаёте вы</span></div>
             <aside className={`${styles.integrationCard} ${serverConfigured === false ? styles.integrationRequired : ""}`} aria-label="Подключение XMLRiver">
               <div className={styles.integrationCardHead}>
-                <div><strong>XMLRiver — обязательный источник выдачи</strong><p>Получает реальные результаты Яндекса или Google и формирует список конкурентов. Без доступа БАР не сможет собрать корпус для сравнения.</p></div>
+                <div><strong>XMLRiver — источник новой выдачи</strong><p>Нужен только для новой выдачи. Сохранённый корпус и проверка HTML работают без ключей XMLRiver.</p></div>
                 {serverConfigured === false && <a href="https://xmlriver.com/" target="_blank" rel="noreferrer">Подключить XMLRiver ↗</a>}
               </div>
               <p className={`${styles.connectionStatus} ${serverConfigured ? styles.connectionReady : serverConfigured === false ? styles.connectionMissing : ""}`} role="status"><i />{serverConfigured === null ? "Проверяем обязательное подключение…" : serverConfigured ? "Подключён на сервере — поиск конкурентов доступен" : "Не подключён — введите ID и ключ ниже"}</p>
@@ -767,10 +824,10 @@ export default function AnalyzerPage() {
             <div className={styles.cardHead}><div><span className={styles.step}>02 · Своя страница</span><h2>Что сравниваем</h2></div><span className={styles.subtle}>URL или готовый текст</span></div>
             <aside className={styles.integrationCard} aria-label="Подключение Firecrawl">
               <div className={styles.integrationCardHead}>
-                <div><strong>Firecrawl — дополнительный fallback</strong><p>Если обычная HTTP-загрузка упирается в защиту или заглушку, Firecrawl автоматически пробует получить полноценную страницу. Это может заметно повысить долю успешно разобранных конкурентов.</p></div>
-                {firecrawlConfigured === false && <a href="https://www.firecrawl.dev/" target="_blank" rel="noreferrer">Подключить Firecrawl ↗</a>}
+                <div><strong>Firecrawl — необязательный fallback</strong><p>Если обычная HTTP-загрузка упирается в защиту или заглушку, Firecrawl автоматически пробует получить полноценную страницу. Это может заметно повысить долю успешно разобранных конкурентов.</p></div>
+                
               </div>
-              <p className={`${styles.connectionStatus} ${firecrawlConfigured ? styles.connectionReady : firecrawlConfigured === false ? styles.connectionOptional : ""}`} role="status"><i />{firecrawlConfigured === null ? "Проверяем дополнительное подключение…" : firecrawlConfigured ? "Подключён — fallback включается автоматически после неудачной обычной загрузки" : "Не подключён — обычная загрузка продолжит работать без fallback"}</p>
+              <p className={`${styles.connectionStatus} ${firecrawlConfigured ? styles.connectionReady : firecrawlConfigured === false ? styles.connectionOptional : ""}`} role="status"><i />{firecrawlConfigured === null ? "Проверяем дополнительное подключение…" : firecrawlConfigured ? "Подключён — fallback включается автоматически после неудачной обычной загрузки" : "Не требуется для анализа сохранённого корпуса"}</p>
             </aside>
             <PageEditor draft={ownPage} onChange={setOwnPage} />
           </section>
