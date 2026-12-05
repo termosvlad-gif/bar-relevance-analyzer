@@ -1,0 +1,95 @@
+name: BAR Stage 1 browser acceptance
+on:
+  push:
+    branches: [bar-stage1-browser-recovery]
+    paths: ['.github/workflows/bar-stage1-browser.yml', 'scripts/bar-stage1-browser.mjs', 'vite.config.ts', 'package.json', 'package-lock.json', '.devcontainer/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: bar-stage1-browser-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22.23.5', '24.13.0']
+    defaults:
+      run:
+        working-directory: /workspaces/bar-relevance-analyzer
+    env:
+      CI: 'true'
+      XMLRIVER_USER: ''
+      XMLRIVER_KEY: ''
+      FIRECRAWL_API_KEY: ''
+      OPENAI_API_KEY: ''
+      PHRASE_EMBEDDINGS_URL: ''
+      SITE_URL: http://localhost:3000
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Recreate Codespaces working directory
+        working-directory: ${{ github.workspace }}
+        run: |
+          sudo mkdir -p /workspaces/bar-relevance-analyzer
+          sudo chown "$(id -u):$(id -g)" /workspaces/bar-relevance-analyzer
+          git archive HEAD | tar -x -C /workspaces/bar-relevance-analyzer
+      - name: Install pinned application dependencies
+        run: |
+          mkdir -p evidence
+          node -v | tee evidence/node.txt
+          npm -v | tee evidence/npm.txt
+          sha256sum package.json package-lock.json | tee evidence/lock-hashes.txt
+          npm ci
+          npm ls vinext vite @vitejs/plugin-rsc @cloudflare/vite-plugin > evidence/dependencies.txt
+          test -f node_modules/vinext/dist/shims/error-boundary.js
+          realpath node_modules/vinext/dist/shims/error-boundary.js | tee evidence/shim-path.txt
+          cp env.example .dev.vars
+          cp env.example .env.production.local
+          npm install --prefix "$RUNNER_TEMP/bar-browser" --no-package-lock --no-audit --no-fund --ignore-scripts playwright-core@1.56.1
+          command -v google-chrome
+          node --experimental-strip-types scripts/bar-offline-smoke.mjs "$RUNNER_TEMP/bar-fixture"
+      - name: Dev browser and offline report
+        id: dev
+        continue-on-error: true
+        run: |
+          setsid npm run dev > evidence/dev-server.log 2>&1 &
+          pid=$!
+          trap 'kill -- -"$pid" 2>/dev/null || true' EXIT
+          BROWSER_MODE=dev node scripts/bar-stage1-browser.mjs
+      - name: Production build
+        id: build
+        if: always() && steps.dev.outcome != 'skipped'
+        continue-on-error: true
+        run: npm run build 2>&1 | tee evidence/build.log
+      - name: Production browser and offline report
+        id: prod
+        if: steps.build.outcome == 'success'
+        continue-on-error: true
+        run: |
+          setsid npm start > evidence/prod-server.log 2>&1 &
+          pid=$!
+          trap 'kill -- -"$pid" 2>/dev/null || true' EXIT
+          BROWSER_MODE=prod node scripts/bar-stage1-browser.mjs
+      - name: Upload browser evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: BAR-browser-node-${{ matrix.node }}
+          path: /workspaces/bar-relevance-analyzer/evidence/
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Browser gate
+        if: always()
+        run: |
+          echo 'dev=${{ steps.dev.outcome }} build=${{ steps.build.outcome }} prod=${{ steps.prod.outcome }}'
+          test '${{ steps.dev.outcome }}' = success
+          test '${{ steps.build.outcome }}' = success
+          test '${{ steps.prod.outcome }}' = success
