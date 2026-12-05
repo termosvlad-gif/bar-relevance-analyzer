@@ -1,8 +1,7 @@
 name: BAR Stage 1 browser acceptance
 on:
   push:
-    branches: [bar-stage1-browser-recovery]
-    paths: ['.github/workflows/bar-stage1-browser.yml', 'scripts/bar-stage1-browser.mjs', 'scripts/bar-start-linux.sh', '.nvmrc', 'vite.config.ts', 'package.json', 'package-lock.json', '.devcontainer/**']
+    branches: [bar-stage1-browser-recovery, bar-seo-headless-codex]
   workflow_dispatch:
 permissions:
   contents: read
