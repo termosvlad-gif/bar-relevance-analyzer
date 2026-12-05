@@ -27,18 +27,29 @@ page.on("request",req=>{if(req.method()==="POST"&&new URL(req.url()).pathname===
 try{
  let ready=false;for(let i=0;i<100;i++){try{if((await fetch(origin+"/analyzer")).ok){ready=true;break;}}catch{/* startup */}await sleep(500);}
  assert.ok(ready,"Vinext upstream not ready");
- await page.goto(origin+"/jobs");await page.locator("#token").fill(token);await page.locator("#connect").click();await page.getByText("Доступ открыт",{exact:true}).waitFor();
- await page.locator("#corpus").setInputFiles({name:"report.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(report))});
+ await page.goto(origin+"/analyzer");
+ await page.getByTestId("workspace-status").filter({hasText:"Рабочее состояние сохранено в этом браузере"}).waitFor();
+ await page.locator('input[type=file][accept*="json"]').setInputFiles({name:"snapshot.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify({format:"bar-corpus-v1",snapshot:report.snapshot,queries:report.meta.queries,stopWords:report.meta.stopWords??[],stopPhrases:report.meta.stopPhrases??[]}))});
+ await page.getByRole("heading",{name:"ТЗ для страницы",exact:true}).waitFor();
+ await page.getByPlaceholder("Вставьте полный HTML документа",{exact:true}).fill(html);
+ await page.getByRole("button",{name:"Проверить HTML без XMLRiver",exact:true}).click();
+ await page.getByRole("button",{name:"Передать отчёт и HTML в задания",exact:true}).waitFor();
+ // Unsaved draft edits must never silently become the input of a measured job.
+ await page.getByPlaceholder("Вставьте полный HTML документа",{exact:true}).fill(html.replace("Аренда автомобиля","UNMEASURED DRAFT"));
+ await page.getByRole("button",{name:"Передать отчёт и HTML в задания",exact:true}).click();
+ await page.waitForURL("**/jobs");await page.getByText("HTML последнего замера восстановлен — файл не нужен.",{exact:true}).waitFor();
+ await page.locator("#token").fill(token);await page.locator("#connect").click();await page.getByText("Доступ открыт",{exact:true}).waitFor();
  await page.getByText(target+" · "+report.meta.queries.join(" | "),{exact:true}).waitFor();
- await page.locator("#html").setInputFiles({name:"source.html",mimeType:"text/html",buffer:Buffer.from(html)});
  await page.locator("#start").click();
  await page.getByText("AI_PROVIDER_NOT_CONFIGURED",{exact:true}).waitFor();
  assert.equal(searches,0);
+ const storedJobs=await(await fetch(origin+"/api/jobs",{headers:{Authorization:"Bearer "+token}})).json();
+ assert.equal(storedJobs.jobs.length,1);const stored=JSON.parse(await readFile(join(root,storedJobs.jobs[0].id,"input.json"),"utf8"));assert.equal(stored.sourceHtml,html);
  await page.reload();await page.getByText("AI_PROVIDER_NOT_CONFIGURED",{exact:true}).waitFor();
  const a=page.getByRole("button",{name:"snapshot.json",exact:true});
  const d=page.waitForEvent("download");await a.click();const download=await d;const archive=JSON.parse(await readFile(await download.path(),"utf8"));assert.equal(archive.snapshot.id,report.snapshot.id);
  await mkdir("evidence",{recursive:true});await page.screenshot({path:"evidence/jobs-browser.png",fullPage:true});
  await page.getByRole("link",{name:"Анализатор",exact:true}).click();await page.getByPlaceholder("Например: seo курсы",{exact:true}).waitFor();await page.screenshot({path:"evidence/jobs-analyzer.png",fullPage:true});
- console.log("UNIFIED JOB BROWSER PASSED: real Vinext proxy, offline start, persistent history, saved artifact, zero search, explicit AI blocker");
+ console.log("UNIFIED JOB BROWSER PASSED: analyzer to jobs, measured HTML not edited draft, no second upload, persistent history, saved artifact, zero search, explicit AI blocker");
 }catch(e){await mkdir("evidence",{recursive:true});await page.screenshot({path:"evidence/jobs-failure.png",fullPage:true}).catch(()=>{});throw e;}
 finally{await browser.close();await new Promise(resolve=>gateway.close(resolve));try{process.kill(-upstream.pid,"SIGTERM");}catch{/* exited */}for(const c of childWorkers)if(c.exitCode===null)c.kill();await rm(root,{recursive:true,force:true});}

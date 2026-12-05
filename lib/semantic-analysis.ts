@@ -37,6 +37,7 @@ type SnapshotPhraseSimilarity = {
 };
 
 type AnalyzeDependencies = {
+  captureOwnHtml?: (html: string) => void;
   phraseSimilarity?: PhraseSimilarityProvider;
   assetOrigin?: string;
 };
@@ -734,7 +735,7 @@ async function fetchPage(rawUrl: string, useFirecrawl: boolean): Promise<LoadedR
   }
 }
 
-async function prepareInput(input: PageInput, fallbackName: string, useFirecrawl: boolean): Promise<PreparedPage> {
+async function prepareInput(input: PageInput, fallbackName: string, useFirecrawl: boolean, captureHtml?: (html: string) => void): Promise<PreparedPage> {
   let text = input.text?.trim() ?? "";
   let url = input.url?.trim() ?? "";
   let title = input.title?.trim() ?? "";
@@ -747,6 +748,7 @@ async function prepareInput(input: PageInput, fallbackName: string, useFirecrawl
   if (!text) {
     if (!url) throw new Error("Нужен URL или текст страницы");
     const fetched = await fetchPage(url, useFirecrawl);
+    if (captureHtml && fetched.source === "http" && !fetched.truncated && fetched.extracted.title && /<body\b[^>]*>/i.test(fetched.html)) captureHtml(fetched.html);
     url = fetched.finalUrl;
     truncated = fetched.truncated;
     const extracted = fetched.extracted;
@@ -1752,7 +1754,7 @@ async function buildSnapshot(payload: AnalyzeRequest, serpQuery: string, depende
       truncated: false, htmlLanguage: "", source: "text", qualityScore: 0,
       zones: plainTextZones(""),
     };
-    return prepareInput(input, index === 0 ? "Наша страница" : `Конкурент ${index}`, useFirecrawl);
+    return prepareInput(input, index === 0 ? "Наша страница" : `Конкурент ${index}`, useFirecrawl, index === 0 ? dependencies.captureOwnHtml : undefined);
   });
   const ownResult = settled[0];
   if (ownResult.status === "rejected") throw ownResult.reason;

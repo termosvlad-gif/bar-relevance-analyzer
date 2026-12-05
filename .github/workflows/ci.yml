@@ -66,13 +66,13 @@ jobs:
         run: node --experimental-strip-types --test tests/headless-managed-jobs.test.mjs
 
       - name: Unified job browser acceptance
-        if: github.ref == 'refs/heads/bar-stage3-durable-jobs'
+        if: (github.ref == 'refs/heads/bar-stage3-durable-jobs' || github.ref == 'refs/heads/bar-stage3-source-handoff')
         run: |
           npm install --prefix "$RUNNER_TEMP/bar-job-browser" --no-package-lock --no-audit --no-fund --ignore-scripts playwright-core@1.56.1
           node --experimental-strip-types scripts/bar-managed-jobs-browser.mjs
 
       - name: Upload job browser evidence
-        if: always() && github.ref == 'refs/heads/bar-stage3-durable-jobs'
+        if: always() && (github.ref == 'refs/heads/bar-stage3-durable-jobs' || github.ref == 'refs/heads/bar-stage3-source-handoff')
         uses: actions/upload-artifact@v4
         with:
           name: managed-job-browser

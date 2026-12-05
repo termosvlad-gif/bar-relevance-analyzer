@@ -361,6 +361,7 @@ export default function AnalyzerPage() {
   const [xmlKey, setXmlKey] = useState("");
   const [result, setResult] = useState<AnalysisResult | null>(null);
   const [draftHtml, setDraftHtml] = useState("");
+  const [measuredHtml, setMeasuredHtml] = useState("");
   const [previousSummary, setPreviousSummary] = useState<AnalysisResult["summary"] | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadingText, setLoadingText] = useState("Ищем конкурентов в выдаче XMLRiver…");
@@ -403,7 +404,7 @@ export default function AnalyzerPage() {
     setLanguage(saved.language); setEngine(saved.engine); setCountryCode(saved.countryCode);
     setRegion(saved.region); setDevice(saved.device); setCompetitorCount(saved.competitorCount);
     setStopWords(saved.stopWords); setStopPhrases(saved.stopPhrases); setOwnPage(saved.ownPage);
-    setResult(saved.result); setDraftHtml(saved.draftHtml); setPreviousSummary(saved.previousSummary);
+    setResult(saved.result); setMeasuredHtml(saved.measuredHtml ?? ""); setDraftHtml(saved.draftHtml); setPreviousSummary(saved.previousSummary);
     setError("");
   };
 
@@ -462,14 +463,14 @@ export default function AnalyzerPage() {
   useEffect(() => {
     if (!workspaceReady) return;
     let active = true;
-    const saved: Workspace = { version: 1, serpQuery, analysisKeys, language, engine, countryCode, region, device, competitorCount, stopWords, stopPhrases, ownPage, result, draftHtml, previousSummary };
+    const saved: Workspace = { version: 1, serpQuery, analysisKeys, language, engine, countryCode, region, device, competitorCount, stopWords, stopPhrases, ownPage, result, measuredHtml, draftHtml, previousSummary };
     void saveWorkspace(saved).then(items => {
       if (active) { setHistory(items); setWorkspaceStatus("Рабочее состояние сохранено в этом браузере"); }
     }).catch(() => {
       if (active) setWorkspaceStatus("Не удалось сохранить состояние. Скачайте Snapshot, чтобы не потерять отчёт.");
     });
     return () => { active = false; };
-  }, [workspaceReady, serpQuery, analysisKeys, language, engine, countryCode, region, device, competitorCount, stopWords, stopPhrases, ownPage, result, draftHtml, previousSummary]);
+  }, [workspaceReady, serpQuery, analysisKeys, language, engine, countryCode, region, device, competitorCount, stopWords, stopPhrases, ownPage, result, measuredHtml, draftHtml, previousSummary]);
 
   const restoreHistory = async () => {
     if (!historyId || loading) return;
@@ -590,7 +591,7 @@ export default function AnalyzerPage() {
     event.preventDefault();
     if (!canAnalyze) return;
     setActiveZone("all"); setTermFilter("Все"); setTermPage(1); setChartLimit(CHART_PAGE_SIZE); setNgramZone("all"); setNgramPage(1); setCloudZone("all");
-    setLoading(true); setLoadingText("Ищем конкурентов в выдаче XMLRiver…"); setError(""); setResult(null); setPreviousSummary(null); setDraftHtml("");
+    setLoading(true); setLoadingText("Ищем конкурентов в выдаче XMLRiver…"); setError(""); setResult(null); setMeasuredHtml(""); setPreviousSummary(null); setDraftHtml("");
     sessionStorage.removeItem(REPORT_STORAGE_KEY); sessionStorage.removeItem(LEGACY_REPORT_STORAGE_KEY);
     try {
       const searchResponse = await fetch("/api/search-competitors", {
@@ -603,14 +604,16 @@ export default function AnalyzerPage() {
       const analyzeResponse = await fetch("/api/analyze-run", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          serpQuery, queries: parseKeys(analysisKeys, serpQuery), stopWords: parseStops(stopWords), stopPhrases: parseStops(stopPhrases), language,
+          includeSourceHtml: true, serpQuery, queries: parseKeys(analysisKeys, serpQuery), stopWords: parseStops(stopWords), stopPhrases: parseStops(stopPhrases), language,
           ownPage: { name: ownPage.name, url: ownPage.mode === "url" ? ownPage.url : "", text: ownPage.mode === "text" ? ownPage.text : "" },
           competitors: searchData.competitors.map((item) => ({ name: item.name, title: item.title, url: item.url, position: item.position })),
           search: { engine, region: searchData.region?.displayLabel || searchData.region?.label || region, device, found: searchData.competitors.length },
         }),
       });
-      const data = await analyzeResponse.json() as AnalysisResult & { error?: string };
-      if (!analyzeResponse.ok) throw new Error(data.error || "Не удалось выполнить анализ найденных страниц");
+      const payload = await analyzeResponse.json() as AnalysisResult & { error?: string; measuredSourceHtml?: string };
+      if (!analyzeResponse.ok) throw new Error(payload.error || "Не удалось выполнить анализ найденных страниц");
+      const { measuredSourceHtml, ...data } = payload;
+      setMeasuredHtml(measuredSourceHtml ?? "");
       setResult(data); setAnalysisKeys(data.meta.queries.join("\n")); saveReport(data, stopWords, stopPhrases);
       requestAnimationFrame(() => document.getElementById("report")?.scrollIntoView({ behavior: "smooth" }));
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Не удалось выполнить анализ"); }
@@ -668,7 +671,7 @@ export default function AnalyzerPage() {
       const words = (data.meta.stopWords ?? []).join("\n");
       const phrases = (data.meta.stopPhrases ?? []).join("\n");
       const snapshot = data.snapshot as { own: { name: string; url: string } };
-      setResult(data); setSerpQuery(data.meta.serpQuery); setAnalysisKeys(data.meta.queries.join("\n"));
+      setMeasuredHtml(""); setResult(data); setSerpQuery(data.meta.serpQuery); setAnalysisKeys(data.meta.queries.join("\n"));
       setLanguage(data.meta.language); setStopWords(words); setStopPhrases(phrases);
       setEngine(data.meta.engine || "yandex"); setRegion(data.meta.region || ""); setDevice(data.meta.device || "desktop");
       setCompetitorCount(data.meta.competitorsRequested || data.meta.competitorsAnalyzed);
@@ -704,7 +707,7 @@ export default function AnalyzerPage() {
       });
       const data = await response.json() as AnalysisResult & { error?: string };
       if (!response.ok) throw new Error(data.error || "Не удалось проверить HTML");
-      setPreviousSummary(previous); setResult(data); setAnalysisKeys(data.meta.queries.join("\n"));
+      setMeasuredHtml(draftHtml); setPreviousSummary(previous); setResult(data); setAnalysisKeys(data.meta.queries.join("\n"));
       setStopWords(words); setStopPhrases(phrases); saveReport(data, words, phrases);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Не удалось проверить HTML"); }
     finally { setLoading(false); }
@@ -717,8 +720,16 @@ export default function AnalyzerPage() {
       selectLanguage(result.meta.language || "auto");
     }
     setActiveZone("all"); setTermFilter("Все"); setTermPage(1); setChartLimit(CHART_PAGE_SIZE); setNgramZone("all"); setNgramPage(1); setCloudZone("all");
-    setResult(null); setPreviousSummary(null); setDraftHtml(""); setError(""); sessionStorage.removeItem(REPORT_STORAGE_KEY); sessionStorage.removeItem(LEGACY_REPORT_STORAGE_KEY);
+    setResult(null); setMeasuredHtml(""); setPreviousSummary(null); setDraftHtml(""); setError(""); sessionStorage.removeItem(REPORT_STORAGE_KEY); sessionStorage.removeItem(LEGACY_REPORT_STORAGE_KEY);
     requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "smooth" }));
+  };
+
+  const openManagedJobs = async () => {
+    if (!result || !measuredHtml || loading) return;
+    try {
+      await saveWorkspace({ version: 1, serpQuery, analysisKeys, language, engine, countryCode, region, device, competitorCount, stopWords, stopPhrases, ownPage, result, measuredHtml, draftHtml, previousSummary });
+      window.location.assign("/jobs");
+    } catch { setError("Не удалось сохранить отчёт и измеренный HTML"); }
   };
 
   const selectedProfile = comparisonProfiles.find((profile) => profile.id === selectedCompetitorId) ?? comparisonProfiles[0];
@@ -860,6 +871,7 @@ export default function AnalyzerPage() {
           <label className={styles.field}><span>HTML-файл</span><input type="file" accept=".html,.htm,text/html" disabled={loading} onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void loadDraftHtml(file); }} /></label>
           <label className={styles.field}><span>Полный HTML страницы</span><textarea className={styles.textarea} value={draftHtml} maxLength={2_000_000} disabled={loading} onChange={event => setDraftHtml(event.target.value)} placeholder="Вставьте полный HTML документа" /></label>
           <button className={styles.recalculateButton} type="button" onClick={analyzeDraft} disabled={loading || !snapshotIsCurrent || !draftHtml.trim()}>Проверить HTML без XMLRiver</button>
+          {measuredHtml && <div><p>HTML последнего замера сохранён отдельно от редактируемого черновика.</p><button className={styles.exportButton} type="button" disabled={loading} onClick={() => void openManagedJobs()}>Передать отчёт и HTML в задания</button><small>Доступно при запуске единого серверного шлюза БАР.</small></div>}
           {previousSummary && <div aria-label="Сравнение с предыдущим отчётом">
             <h3>До / после (последняя проверка)</h3>
             <p>TF-IDF: {percent(previousSummary.keyTfidfScore)} → {percent(result.summary.keyTfidfScore)}</p>

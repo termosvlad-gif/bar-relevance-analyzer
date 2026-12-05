@@ -1,5 +1,5 @@
 const $=id=>document.getElementById(id);
-let archive=null,requestId=null,busy=false,token="";
+let archive=null,measuredHtml="",requestId=null,busy=false,token="";
 try{token=sessionStorage.getItem("bar:jobs:token")??"";}catch{/* private tab */}
 $("token").value=token;
 const msg=t=>$("message").textContent=t;
@@ -28,18 +28,20 @@ async function refresh(){
  if(!jobs.length)container.append(node("p","Сохранённых заданий пока нет."));
 }
 $("connect").onclick=async()=>{token=$("token").value;try{await refresh();sessionStorage.setItem("bar:jobs:token",token);msg("Доступ открыт");}catch(e){msg(e.message);}};
-function setArchive(value){archive=value;requestId=null;const queries=value?.meta?.queries??value?.queries??[];$("source").textContent=(value?.snapshot?.own?.url??"Нет URL")+" · "+queries.join(" | ");}
+function setArchive(value,html=""){archive=value;measuredHtml=typeof html==="string"&&html.length<=2_000_000?html:"";$("html").value="";requestId=null;const queries=value?.meta?.queries??value?.queries??[];$("source").textContent=(value?.snapshot?.own?.url??"Нет URL")+" · "+queries.join(" | ");$("html-status").textContent=measuredHtml?"HTML последнего замера восстановлен — файл не нужен.":"Для старого отчёта без HTML укажите исходный файл.";}
 $("corpus").onchange=async()=>{try{const f=$("corpus").files[0];if(!f||f.size>50_000_000)throw Error("Некорректный размер");setArchive(JSON.parse(await f.text()));}catch(e){archive=null;msg(e.message);}};
-$("html").onchange=()=>{requestId=null;};
-$("saved").onclick=async()=>{try{
+$("html").onchange=()=>{requestId=null;measuredHtml="";$("html-status").textContent="Выбран отдельный HTML; соответствие проверит БАР.";};
+async function restoreAnalyzer(){try{
  const db=await new Promise((resolve,reject)=>{const r=indexedDB.open("bar-analyzer-workspace-v1",1);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onupgradeneeded=()=>r.transaction.abort();});
  const value=await new Promise((resolve,reject)=>{const r=db.transaction("state").objectStore("state").get("current");r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});db.close();
- if(!value?.result)throw Error("В этом браузере нет сохранённого отчёта");setArchive(value.result);msg("Отчёт восстановлен");
+ if(!value?.result)throw Error("В этом браузере нет сохранённого отчёта");setArchive(value.result,value.measuredHtml??"");msg("Отчёт восстановлен");
  }catch(e){msg(e.message);}};
+$("saved").onclick=restoreAnalyzer;
 $("start").onclick=async()=>{if(busy)return;busy=true;$("start").disabled=true;try{
- const f=$("html").files[0];if(!archive||!f||f.size>8_000_000)throw Error("Нужен сохранённый корпус и его исходный HTML");
+ const f=$("html").files[0];if(!archive||(!measuredHtml&&!f)||(f&&f.size>8_000_000))throw Error("Нужен сохранённый корпус и HTML последнего замера");
+ const sourceHtml=measuredHtml||await f.text();
  requestId??=crypto.randomUUID().replaceAll("-","");
- const {job}=await api("","POST",{requestId,projectId:$("project").value,corpus:archive,sourceHtml:await f.text()});
+ const {job}=await api("","POST",{requestId,projectId:$("project").value,corpus:archive,sourceHtml});
  msg("Задание создано: "+job.id);await refresh();
  }catch(e){msg(e.message);}finally{busy=false;$("start").disabled=false;}};
-if(token)refresh().catch(e=>msg(e.message));setInterval(()=>{if(token)refresh().catch(()=>{});},3000);
+void restoreAnalyzer();if(token)refresh().catch(e=>msg(e.message));setInterval(()=>{if(token)refresh().catch(()=>{});},3000);

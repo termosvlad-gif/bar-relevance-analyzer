@@ -5,7 +5,7 @@ export type Workspace = {
   engine: SearchEngine; countryCode: string; region: string; device: Device; competitorCount: number;
   stopWords: string; stopPhrases: string;
   ownPage: { name: string; mode: "url" | "text"; url: string; text: string };
-  result: AnalysisResult | null; draftHtml: string; previousSummary: AnalysisResult["summary"] | null;
+  result: AnalysisResult | null; measuredHtml?: string; draftHtml: string; previousSummary: AnalysisResult["summary"] | null;
 };
 export type HistoryItem = { id: string; query: string; savedAt: string };
 const DB = "bar-analyzer-workspace-v1";
@@ -41,8 +41,8 @@ function finished(tx: IDBTransaction) {
 }
 // Explicit allowlist: no XMLRiver / Firecrawl / AI credentials or session tokens.
 function clean(value: Workspace): Workspace {
-  const {serpQuery,analysisKeys,language,engine,countryCode,region,device,competitorCount,stopWords,stopPhrases,ownPage,result,draftHtml,previousSummary} = value;
-  return { version:1,serpQuery,analysisKeys,language,engine,countryCode,region,device,competitorCount,stopWords,stopPhrases,ownPage:{ name:ownPage.name,mode:ownPage.mode,url:ownPage.url,text:ownPage.text },result,draftHtml,previousSummary };
+  const {serpQuery,analysisKeys,language,engine,countryCode,region,device,competitorCount,stopWords,stopPhrases,ownPage,result,measuredHtml,draftHtml,previousSummary} = value;
+  return { version:1,serpQuery,analysisKeys,language,engine,countryCode,region,device,competitorCount,stopWords,stopPhrases,ownPage:{ name:ownPage.name,mode:ownPage.mode,url:ownPage.url,text:ownPage.text },result,measuredHtml: typeof measuredHtml === "string" && measuredHtml.length <= 2_000_000 ? measuredHtml : "",draftHtml,previousSummary };
 }
 export async function loadWorkspace() {
   const db = await open();
