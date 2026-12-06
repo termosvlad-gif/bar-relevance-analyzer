@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtemp,readFile,rm } from "node:fs/promises";
+import { mkdtemp,readFile,writeFile,rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { analyzeOffline } from "../scripts/bar-offline.mjs";
