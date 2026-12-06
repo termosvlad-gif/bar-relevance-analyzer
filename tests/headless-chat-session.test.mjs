@@ -4,7 +4,7 @@ import { mkdtemp,readFile,rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { analyzeOffline } from "../scripts/bar-offline.mjs";
-import { initChatSession,submitChatResponse,validateChatResponse } from "../scripts/bar-chat-session.mjs";
+import { initChatSession,getChatSession,submitChatResponse,validateChatResponse } from "../scripts/bar-chat-session.mjs";
 const text="Прокат автомобилей включает выбор машины, сравнение условий аренды, проверку документов, оформление договора, страховку, получение транспорта и возврат автомобиля. Клиент выбирает модель, даты поездки, место получения, доступные варианты оплаты и дополнительные услуги.";
 const protectedFragment='<a href="#catalog">Выбрать автомобиль</a>';
 const source='<html lang="ru"><head><title>Прокат машин</title></head><body><h1>Прокат машин</h1><h2>Условия</h2><p>'+text+'</p>'+protectedFragment+'</body></html>';
@@ -52,4 +52,26 @@ test("handoff refuses mismatched draft fingerprint, missing rationale and stop w
   assert.throws(()=>validateChatResponse(request,{...response,currentSha256:"other"}),/stale/);
   assert.throws(()=>validateChatResponse(request,{...response,rationale:""}),/rationale/);
   assert.throws(()=>validateChatResponse(request,{...response,action:"stop"}),/Stop response/);
+});
+
+test("best-effort retry gets a fresh request and only one remaining content cycle",async()=>{
+  const seed=await analyzeOffline({queries:["аренда автомобилей"],language:"ru",ownPage:{text},competitors:[1,2,3].map(i=>({name:"Конкурент "+i,text:text+" Аренда автомобилей на неделю. Условия договора, стоимость страховки."}))});
+  const baseline=await analyzeOffline({snapshot:seed.snapshot,queries:seed.meta.queries,stopWords:seed.meta.stopWords,stopPhrases:seed.meta.stopPhrases,ownHtml:source});
+  const temp=await mkdtemp(join(tmpdir(),"bar-chat-retry-")),root=join(temp,"private");
+  const policy={target:"synthetic.test/car",intent:"Выбор машины",commercialMatrix:"Каталог сохранить",semanticPlan:"Условия и заголовки",evidence:"Синтетический тест",protectedFragments:[protectedFragment],exclusions:[],maxIterations:2,bestEffort:true,deferredRequirements:[{id:"blocked-row",reason:"synthetic fixed conflict"}]};
+  try{
+    await initChatSession(root,baseline,source,policy);
+    const original=await getChatSession(root);
+    const state=await read(join(root,"session.json"));
+    state.retryAttempt=1;
+    await writeFile(join(root,"session.json"),JSON.stringify(state));
+    const retry=await getChatSession(root);
+    assert.notEqual(retry.request.requestId,original.request.requestId);
+    assert.equal(retry.request.retryAttempt,1);
+    assert.match(retry.request.instructions.join(" "),/ПРЕДЫДУЩАЯ ПОПЫТКА ПРЕЖДЕВРЕМЕННО ОСТАНОВИЛАСЬ/);
+    const result=await submitChatResponse(root,respond(retry.request,source.replace("</p>"," Дополнительный текст для проверки аренды автомобиля.</p>")));
+    assert.equal(result.status.done,true);
+    assert.equal(result.status.nextRound,null);
+    assert.equal(result.status.bestEffort,true);
+  }finally{await rm(temp,{recursive:true,force:true});}
 });

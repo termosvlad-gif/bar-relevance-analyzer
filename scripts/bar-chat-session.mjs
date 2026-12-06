@@ -13,13 +13,13 @@ const SESSION="bar-chat-session-v1";
 const REQUEST="bar-chat-request-v1";
 const RESPONSE="bar-chat-response-v1";
 
-function makeRequest(prepared,result,round){
+function makeRequest(prepared,result,round,retryAttempt=0){
   const selected=result?.best??{html:prepared.sourceHtml,verification:prepared.initial};
   const task=prepared.task;
   const v=selected.verification;
   const currentSha256=digest(selected.html);
-  const requestId=digest([task.taskId,round,currentSha256]);
-  return {format:REQUEST,taskId:task.taskId,requestId,round,currentSha256,
+  const requestId=digest([task.taskId,round,currentSha256,retryAttempt]);
+  return {format:REQUEST,taskId:task.taskId,requestId,round,retryAttempt,currentSha256,
     target:task.policy.target,intent:task.policy.intent,queries:task.queries,
     commercialMatrix:task.policy.commercialMatrix,semanticPlan:task.policy.semanticPlan,evidence:task.policy.evidence,
     protectedFragments:task.policy.protectedFragments,
@@ -35,7 +35,7 @@ function makeRequest(prepared,result,round){
       "Используй только подтвержденные факты. Сохрани условия, ссылки, каталог, защищенные фрагменты и коммерческий смысл.",
       "Сначала фразы, затем леммы. Работай со всем HTML; исключения и исходные диапазоны не меняй.",
       "При наличии quantitativePlan меняй только указанные блоки; используй конкретные целевые частоты. При втором проходе сохраняй все уже выполненные строки текущего отчёта.",
-      ...(task.policy.bestEffort?["Это экспериментальный кандидат: выполни максимум совместимых требований; отложенные и нераспределённые строки не исключены из оценки. Если автоматическая классификация не получена, используй полный реестр requirements и исходный HTML для самостоятельного выбора уместных правок. Не воспринимай отсутствие распределения как запрет на содержательную редактуру внутри разрешённых блоков. Не выдумывай модели, цены, ссылки или факты; не останавливай работу только из-за невозможности выполнить отдельную строку. Не меняй адреса ссылок и HTML-теги. Меняй текст анкоров только в блоках с зоной anchors. Не пытайся улучшить числа скрытым текстом. Сохрани коммерческую полезность и явно объясни нерешённые требования."]:[]),
+      ...(task.policy.bestEffort?["Это экспериментальный кандидат: выполни максимум совместимых требований; отложенные и нераспределённые строки не исключены из оценки. Если автоматическая классификация не получена, используй полный реестр requirements и исходный HTML для самостоятельного выбора уместных правок. Не воспринимай отсутствие распределения как запрет на содержательную редактуру внутри разрешённых блоков. Не выдумывай модели, цены, ссылки или факты; не останавливай работу только из-за невозможности выполнить отдельную строку. Не меняй адреса ссылок и HTML-теги. Меняй текст анкоров только в блоках с зоной anchors. Не пытайся улучшить числа скрытым текстом. Сохрани коммерческую полезность и явно объясни нерешённые требования. Если строка имеет статус fixed-conflict или immutable выше максимума, не трогай защищённый блок и считай невыполнимой только эту строку. Если нет подтверждения моделям, ценам, наличию или бесплатной отмене, не утверждай их; используй только подтверждённые факты и продолжай редактировать остальные блоки. Верни полный HTML с action=revise даже при частично невыполнимом ТЗ. action=stop допустим только если ни в одном редактируемом блоке нельзя сделать безопасную полезную правку.",...(retryAttempt>0?["ПРЕДЫДУЩАЯ ПОПЫТКА ПРЕЖДЕВРЕМЕННО ОСТАНОВИЛАСЬ. Не повторяй отказ из-за отдельных блокеров. Сейчас обязательно выполни частичную оптимизацию; ограничения перечисли в rationale."]:[])]:[]),
       "Не публикуй и не вызывай внешние сервисы. Верни один полный HTML и обоснование правок либо stop с причиной.",
       "Не заявляй измеренные метрики: БАР пересчитает их локально. Ответ должен быть только JSON."
     ],
@@ -67,16 +67,17 @@ async function reconstruct(state){
   return {prepared,evaluated};
 }
 
-function statusFor(prepared,evaluated,stopReason){
+function statusFor(prepared,evaluated,stopReason,retryAttempt=0){
   const planBlocked=quantitativePlanStops(prepared);
-  const done=planBlocked||Boolean(stopReason)||evaluated.best.verification.numericalTargetsMet||
+  const retryCycleComplete=prepared.policy.bestEffort===true&&retryAttempt>0&&evaluated.history.length>=1;
+  const done=planBlocked||Boolean(stopReason)||evaluated.best.verification.numericalTargetsMet||retryCycleComplete||
     evaluated.history.length>=prepared.policy.maxIterations;
   return {...evaluated.summary,done,nextRound:done?null:evaluated.history.length+1,
     stopReason:stopReason??(planBlocked?"quantitative-plan-blocked":evaluated.best.verification.numericalTargetsMet?"numerical-targets-met":done?"iteration-limit":null)};
 }
 
-async function writeRound(root,prepared,evaluated,stopReason,response){
-  const status=statusFor(prepared,evaluated,stopReason);
+async function writeRound(root,prepared,evaluated,stopReason,response,retryAttempt=0){
+  const status=statusFor(prepared,evaluated,stopReason,retryAttempt);
   const round=evaluated.history.length+(stopReason?1:0);
   const dir=join(root,"round-"+String(round).padStart(2,"0"));
   await mkdir(dir);
@@ -88,7 +89,7 @@ async function writeRound(root,prepared,evaluated,stopReason,response){
   await save(join(dir,"iterations.json"),evaluated.history);
   await writeFile(join(dir,"selected-html.txt"),evaluated.best.html,"utf8");
   if(response)await save(join(dir,"response.json"),response);
-  if(!status.done)await save(join(dir,"chat-request.json"),makeRequest(prepared,evaluated,status.nextRound));
+  if(!status.done)await save(join(dir,"chat-request.json"),makeRequest(prepared,evaluated,status.nextRound,retryAttempt));
   return {status,dir};
 }
 
@@ -108,14 +109,14 @@ export async function submitChatResponse(root,response){
   try{
     const state=await json(join(root,"session.json"));
     const {prepared,evaluated}=await reconstruct(state);
-    const status=statusFor(prepared,evaluated,state.stopReason);
+    const status=statusFor(prepared,evaluated,state.stopReason,state.retryAttempt??0);
     if(status.done)throw new Error("Session already completed");
-    const request=makeRequest(prepared,evaluated,status.nextRound);
+    const request=makeRequest(prepared,evaluated,status.nextRound,state.retryAttempt??0);
     const accepted=validateChatResponse(request,response);
     if(accepted.action==="stop")state.stopReason="editor-stop: "+accepted.rationale;
     else state.candidates.push({html:accepted.html,rationale:accepted.rationale});
     const next=await evaluateProposals(prepared,{format:"bar-optimization-proposal-v1",taskId:state.taskId,candidates:state.candidates});
-    const out=await writeRound(root,prepared,next,state.stopReason,response);
+    const out=await writeRound(root,prepared,next,state.stopReason,response,state.retryAttempt??0);
     await save(join(lock,"next.json"),state);
     await rename(join(lock,"next.json"),join(root,"session.json"));
     return out;
@@ -125,10 +126,10 @@ export async function submitChatResponse(root,response){
 export async function getChatSession(root){
   const state=await json(join(root,"session.json"));
   const {prepared,evaluated}=await reconstruct(state);
-  const status=statusFor(prepared,evaluated,state.stopReason);
+  const status=statusFor(prepared,evaluated,state.stopReason,state.retryAttempt??0);
   const round=evaluated.history.length+(state.stopReason?1:0);
   return {status,dir:join(root,"round-"+String(round).padStart(2,"0")),
-    request:status.done?null:makeRequest(prepared,evaluated,status.nextRound)};
+    request:status.done?null:makeRequest(prepared,evaluated,status.nextRound,state.retryAttempt??0)};
 }
 
 async function main(){
