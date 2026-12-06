@@ -8,6 +8,7 @@ import { analyzeOffline,exportOffline } from "./bar-offline.mjs";
 import { ZONES,countUp,termsForZone,ngramsForZone } from "../lib/report-view.ts";
 import { prepareQuantitativePlan,validateBlockManifest,immutableSlicesIntact,lostRequirementIds } from "./bar-quantitative-plan.mjs";
 import { diagnoseEditorialCycles } from "./bar-editorial-diagnostics.mjs";
+import { validateDirectPolicy } from "./bar-direct-editor.mjs";
 
 const hash=value=>createHash("sha256").update(typeof value==="string"?value:JSON.stringify(value)).digest("hex");
 const metricKeys=["keyTfidfScore","weightedCoverage","weightedDensity"];
@@ -24,10 +25,12 @@ function normalizedConfig(config,html){
     validateBlockManifest(html,config.quantitativeBlocks,config.protectedFragments);
     if(maxIterations>2)throw new Error("Quantitative optimization is limited to two content cycles");
   }
+  if(config.directEdit!==undefined)validateDirectPolicy(config,html);
   return {target:config.target,intent:config.intent,commercialMatrix:config.commercialMatrix,semanticPlan:config.semanticPlan,evidence:config.evidence,
     protectedFragments:[...new Set(config.protectedFragments)],exclusions:config.exclusions,maxIterations,
     ...(config.bestEffort===true?{bestEffort:true,deferredRequirements:config.deferredRequirements??[]}:{}),
-    ...(config.quantitativeBlocks!==undefined?{quantitativeBlocks:config.quantitativeBlocks}:{})};
+    ...(config.quantitativeBlocks!==undefined?{quantitativeBlocks:config.quantitativeBlocks}:{}),
+    ...(config.directEdit!==undefined?{directEdit:config.directEdit,editableBlocks:config.editableBlocks,competitorContext:config.competitorContext??null}:{})};
 }
 function quantitativeRows(report){
   return ZONES.flatMap(z=>[
@@ -61,7 +64,8 @@ export async function prepareOptimization(baseline,sourceHtml,config){
 }
 function protectedIntact(prepared,html){
   return prepared.policy.protectedFragments.every(fragment=>occurrences(html,fragment)===occurrences(prepared.sourceHtml,fragment))&&
-    (!prepared.policy.quantitativeBlocks||immutableSlicesIntact(prepared.sourceHtml,html,prepared.policy.quantitativeBlocks,prepared.policy.protectedFragments));
+    (!prepared.policy.quantitativeBlocks||immutableSlicesIntact(prepared.sourceHtml,html,prepared.policy.quantitativeBlocks,prepared.policy.protectedFragments))&&
+    (!prepared.policy.editableBlocks||immutableSlicesIntact(prepared.sourceHtml,html,prepared.policy.editableBlocks,prepared.policy.protectedFragments));
 }
 export function quantitativePlanStops(prepared){
   const plan=prepared.quantitativePlan;
@@ -127,6 +131,7 @@ export async function optimizeWithProvider(prepared,propose){
   const diagnostics=measuredCycles.length>0&&measuredCycles.length<=2?diagnoseEditorialCycles({baseline:prepared.initial,cycles:measuredCycles.map(c=>c.verification)}):null;
   return {best,history,diagnostics,summary:{format:"bar-optimization-result-v1",taskId:prepared.task.taskId,snapshotId:prepared.task.snapshotId,
     ...(prepared.policy.bestEffort?{bestEffort:true,deferredRequirements:prepared.policy.deferredRequirements,selectionScore:candidateScore(best.verification)}:{}),
+    ...(prepared.policy.directEdit?{directEdit:prepared.policy.directEdit,classificationPerformed:false}:{}),
      quantitativePlanRequired:Boolean(prepared.quantitativePlan),quantitativePlanBlocked:planBlocked,quantitativeBlockers:prepared.quantitativePlan?.blockers.length??0,measuredIterations:measuredCycles.map(c=>c.iteration),
     selectedIteration:best.iteration,selectedSha256:hash(best.html),numericalTargetsMet:best.verification.numericalTargetsMet,
     status:planBlocked?"quantitative-plan-blocked":best.iteration?"candidate-for-editorial-review":"source-retained",editorialReviewRequired:true,publicationAuthorized:false,

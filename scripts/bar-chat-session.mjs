@@ -19,6 +19,11 @@ function makeRequest(prepared,result,round,retryAttempt=0){
   const v=selected.verification;
   const currentSha256=digest(selected.html);
   const requestId=digest([task.taskId,round,currentSha256,retryAttempt]);
+  if(task.policy.directEdit)return {format:REQUEST,taskId:task.taskId,requestId,round,currentSha256,directEdit:task.policy.directEdit,target:task.policy.target,queries:task.queries,
+    currentHtml:selected.html,protectedFragments:task.policy.protectedFragments,evidence:task.policy.evidence,competitorContext:task.policy.competitorContext,
+    competitorBenchmark:prepared.baseline.snapshot.competitors.map(({name,url,position,title,wordCount,headings})=>({name,url,position,title,wordCount,headings})),
+    recommendedWords:{min:prepared.baseline.summary.recommendedMin,max:prepared.baseline.summary.recommendedMax},metrics:v.metrics,thresholds:v.thresholds,
+    requirements:v.compliance.rows,newRecommendations:v.newRecommendations,regressions:v.regressions,history:result?.history??[]};
   return {format:REQUEST,taskId:task.taskId,requestId,round,retryAttempt,currentSha256,
     target:task.policy.target,intent:task.policy.intent,queries:task.queries,
     commercialMatrix:task.policy.commercialMatrix,semanticPlan:task.policy.semanticPlan,evidence:task.policy.evidence,
@@ -50,6 +55,7 @@ export function validateChatResponse(request,response){
     throw new Error("Response is stale or belongs to a different request");
   if(!nonempty(response.rationale)||response.rationale.length>12000)throw new Error("Editorial rationale required (max 12000 characters)");
   if(response.action==="stop"){
+    if(request.directEdit)throw new Error("Direct editor must return a candidate, not a stop decision");
     if(response.html!==undefined)throw new Error("Stop response cannot contain a draft");
     return {action:"stop",rationale:response.rationale};
   }

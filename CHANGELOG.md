@@ -141,3 +141,7 @@ Git; задним числом ей не назначаются версии и�
 - V3: отклонён несовместимый Vinext 1.4.7; новый кандидат сохраняет Node-совместимый Vinext и проверяет узкие обновления Satori/fflate.
 
 - Исправление вложенной версии fflate через глобальный override и целевое разрешение; добавлена автономная предварительная проверка реального Snapshot и исходного HTML перед обращением к редактору.
+
+
+### Experimental direct-block-v1
+- New managed jobs use direct block editing without AI classification or quantitative allocation gates. Original corpus, requirements, protected markup and two-cycle limit retained. Legacy jobs and their budgets remain untouched; a derived pilot is explicitly separate and deduplicated.

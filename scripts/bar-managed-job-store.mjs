@@ -21,8 +21,11 @@ export function validateJobInput(data){
  const target=resolveProject(data.projectId,snap.own.url);
  if(data.targetUrl&&data.targetUrl!==target.target)throw Error("Target mismatch");
  const evidence=data.evidence??[];
+ if(data.workflow!==undefined&&data.workflow!=="direct-block-v1")throw Error("Unsupported workflow");
+ const context=data.competitorContext;
+ if(context!==undefined&&(data.workflow!=="direct-block-v1"||context?.format!=="bar-direct-competitor-context-v1"||context.snapshotId!==snap.id||typeof context.ownHtmlSha256!=="string"||JSON.stringify(context).length>120000))throw Error("Invalid optional commercial context");
  if(!Array.isArray(evidence)||evidence.length>30||evidence.some(e=>typeof e?.fact!=="string"||!e.fact.trim()||e.fact.length>2000||typeof e.source!=="string"||!e.source.trim()||e.source.length>1000))throw Error("Invalid evidence");
- return {requestId:data.requestId,projectId:target.id,targetUrl:target.target,corpus:archive,sourceHtml:data.sourceHtml,evidence};
+ return {requestId:data.requestId,projectId:target.id,targetUrl:target.target,corpus:archive,sourceHtml:data.sourceHtml,evidence,...(data.workflow?{workflow:data.workflow}:{}),...(context!==undefined?{competitorContext:context}:{})};
 }
 export async function createStoredJob(root,raw){
  const input=validateJobInput(raw),digest=hash(input),id=input.requestId,dir=jobPath(root,id);
@@ -34,7 +37,7 @@ export async function createStoredJob(root,raw){
   return {job:existing,created:false};
  }
  const now=new Date().toISOString(),archive=input.corpus;
- const state={id,projectId:input.projectId,targetUrl:input.targetUrl,snapshotId:archive.snapshot.id,queries:archive.meta?.queries??archive.queries,searchQuery:archive.meta?.serpQuery??archive.snapshot.serpQuery??null,status:"queued",stage:"queued",createdAt:now,updatedAt:now,events:[{at:now,stage:"queued"}],inputSha256:digest,publicationAuthorized:false};
+ const state={id,projectId:input.projectId,targetUrl:input.targetUrl,snapshotId:archive.snapshot.id,queries:archive.meta?.queries??archive.queries,searchQuery:archive.meta?.serpQuery??archive.snapshot.serpQuery??null,status:"queued",stage:"queued",...(input.workflow?{workflow:input.workflow}:{}),createdAt:now,updatedAt:now,events:[{at:now,stage:"queued"}],inputSha256:digest,publicationAuthorized:false};
  await writeFile(join(dir,"input.json"),JSON.stringify(input),{flag:"wx",mode:0o600});await atomicJson(join(dir,"state.json"),state);
  return {job:state,created:true};
 }

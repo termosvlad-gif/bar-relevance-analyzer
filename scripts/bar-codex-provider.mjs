@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute,join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { validateChatResponse } from "./bar-chat-session.mjs";
+import {DIRECT_MODE,directSchema,DIRECT_INSTRUCTIONS,directModelInput,applyDirectEdits} from "./bar-direct-editor.mjs";
 
 const MAX_INPUT_BYTES=1_500_000;
 const MAX_OUTPUT_BYTES=8_500_000;
@@ -61,6 +62,12 @@ export function codexProvider(config,run=spawnSync){
   const structured=codexStructuredProvider(config,run);
   return async request=>{
     if(request?.format!=="bar-chat-request-v1")throw new Error("Expected BAR chat request");
+    if(request.directEdit===DIRECT_MODE){
+      const output=await structured(directModelInput(request),directSchema,DIRECT_INSTRUCTIONS);
+      const candidate=applyDirectEdits(request,output);
+      const response={format:"bar-chat-response-v1",taskId:request.taskId,requestId:request.requestId,round:request.round,currentSha256:request.currentSha256,action:"revise",html:candidate.html,rationale:candidate.rationale};
+      validateChatResponse(request,response);return response;
+    }
     const parsed=await structured(request,schema,"Ты редактор коммерческой страницы. Выполни редакционное задание BAR, используя только входные данные. Верни только структурированный объект action, html, rationale. Для stop html=null. Для revise верни полный HTML; не меняй защищенные фрагменты, не придумывай факты.");
       if(!parsed||Object.keys(parsed).sort().join(",")!=="action,html,rationale"||
         !["revise","stop"].includes(parsed.action)||

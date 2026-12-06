@@ -6,6 +6,7 @@ import {preparePipeline,continuePipeline} from "./bar-pipeline.mjs";
 import {discoverCommercialBlocks,htmlTokens} from "./bar-auto-blocks.mjs";
 import {codexProvider} from "./bar-codex-provider.mjs";
 import {editorialCodexProvider} from "./bar-editorial-classify.mjs";
+import {DIRECT_MODE,makeDirectPolicy} from "./bar-direct-editor.mjs";
 import {resolveProject} from "./bar-project-registry.mjs";
 import {checkedInput,updateJob,exists,readJson,atomicJson} from "./bar-managed-job-store.mjs";
 function providerConfig(env){
@@ -34,7 +35,7 @@ export async function executeStoredJob(dir,{env=process.env,prepare=preparePipel
    const protectedFragments=[catalog.raw];
    discoverCommercialBlocks(input.sourceHtml,{protectedFragments,profileId:project.blockProfile});
    const evidence=[{fact:"В исходной HTML-странице присутствует каталог lr-whitelabel. Сохранить параметры; это не подтверждает наличие машин или текущие цены.",source:input.targetUrl},...input.evidence];
-   const spec={format:"bar-site-pipeline-v1",inputMode:"baseline",quantitativePlanningRequired:true,blockProfile:project.blockProfile,baseline,sourceHtml:input.sourceHtml,editorial:{target:input.targetUrl,intent:"Выбор и бронирование автомобиля в целевом городе. Сохранить условия, проверить новые утверждения.",evidence,protectedFragments,maxIterations:2,batchSize:150}};
+   const spec=input.workflow===DIRECT_MODE?{format:"bar-site-pipeline-v1",inputMode:"baseline",baseline,sourceHtml:input.sourceHtml,policy:makeDirectPolicy(baseline,input.sourceHtml,{evidence:input.evidence,competitorContext:input.competitorContext})}:{format:"bar-site-pipeline-v1",inputMode:"baseline",quantitativePlanningRequired:true,blockProfile:project.blockProfile,baseline,sourceHtml:input.sourceHtml,editorial:{target:input.targetUrl,intent:"Выбор и бронирование автомобиля в целевом городе. Сохранить условия, проверить новые утверждения.",evidence,protectedFragments,maxIterations:2,batchSize:150}};
    await updateJob(dir,{stage:"prepare-editorial-input",baselineSummary:baseline.summary});
    const ready=await prepare(pipeline,spec,{});
    if(ready.state!=="ready")return await finish("blocked","prepare",{reason:ready.state,accounting:ready.accounting??null});
@@ -52,14 +53,14 @@ export async function executeStoredJob(dir,{env=process.env,prepare=preparePipel
    await updateJob(dir,{stage:kind==="classification"?"classify":"edit-and-verify",modelUsage:{...usage}});
    return call();
   };
-  const classifier=makeClassifier({...config,maxCalls:config.classification}),editor=makeEditor({...config,maxCalls:config.editor});
+  const classifier=input.workflow===DIRECT_MODE?null:makeClassifier({...config,maxCalls:config.classification}),editor=makeEditor({...config,maxCalls:config.editor});
   await updateJob(dir,{stage:"execute-pipeline"});
-  const result=await proceed(pipeline,request=>reserve("editor",config.editor,()=>editor(request)),{classifier:request=>reserve("classification",config.classification,()=>classifier(request)),maxClassificationCalls:config.classification,bestEffort:true,conservativeFallback:true});
+  const result=await proceed(pipeline,request=>reserve("editor",config.editor,()=>editor(request)),input.workflow===DIRECT_MODE?{}:{classifier:request=>reserve("classification",config.classification,()=>classifier(request)),maxClassificationCalls:config.classification,bestEffort:true,conservativeFallback:true});
   if(await cancelled())return await cancellation();
   const round=result.reportDirectory?.match(/(?:^|[\\/])(round-\d{2})$/u)?.[1]??null;
   const reportRound=round&&/^round-0[0-3]$/u.test(round)?round:null;
   const verification=reportRound?await readJson(join(pipeline,"session",reportRound,"verification.json")):null;
-  const finalData={reportRound,metrics:verification?.metrics??null,compliance:verification?{...verification.compliance,rows:undefined}:null,quantitativeBlockers:result.quantitativeBlockers??null,deferredCount:result.deferredRequirements?.length??null};
+  const finalData={reportRound,metrics:verification?.metrics??null,compliance:verification?{...verification.compliance,rows:undefined}:null,quantitativeBlockers:input.workflow===DIRECT_MODE?null:result.quantitativeBlockers??null,deferredCount:input.workflow===DIRECT_MODE?null:result.deferredRequirements?.length??null,...(input.workflow===DIRECT_MODE?{classificationPerformed:false,commercialArchiveIncluded:Boolean(input.competitorContext)}:{})};
   if(result.state==="completed"&&result.selectedIteration>0)return await finish("completed_candidate","review-required",{result:{...finalData,selectedIteration:result.selectedIteration,numericalTargetsMet:result.numericalTargetsMet,status:result.status},reason:"WORDPRESS_RENDER_AND_RELEASE_GATE_REQUIRED"});
   return await finish("blocked","review-required",{reason:result.state==="completed"?(result.stopReason??"SOURCE_RETAINED"):result.state,result:{...finalData,diagnosticCode:result.diagnosticCode??null,status:result.status??null,selectedIteration:result.selectedIteration??0,numericalTargetsMet:result.numericalTargetsMet??false}});
  }catch(e){
