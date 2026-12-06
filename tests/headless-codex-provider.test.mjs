@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { writeFileSync } from "node:fs";
+import { writeFileSync,readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { codexProvider } from "../scripts/bar-codex-provider.mjs";
 const executable=resolve("synthetic-codex.exe");
@@ -60,4 +60,24 @@ test("Codex adapter accepts stop and refuses malformed output or retry after tim
   await assert.rejects(()=>provider(request),/no automatic retry/);
   await assert.rejects(()=>provider(request),/limit exhausted/);
   assert.equal(count,2);
+});
+
+test("direct Codex schema has no stop action, transmits compact block request, returns complete assembled HTML",async()=>{
+ const ids=["why","conditions","prices","classes","pickup","documents","booking-steps","routes","useful","seo-text","faq"];
+ const source='<html><head><title>synthetic</title></head><body><main class="at-city-master-v5"><h1>Прокат</h1><section id="catalog"><lr-whitelabel country="109"></lr-whitelabel></section>'+ids.map(id=>'<section id="'+id+'"><h2>'+id+'</h2><p>Текст</p></section>').join("")+'</main></body></html>';
+ const old='<section id="seo-text"><h2>seo-text</h2><p>Текст</p></section>',next=old.replace("Текст","Аренда автомобиля");
+ const direct={...request,directEdit:"direct-block-v1",currentHtml:source,protectedFragments:['<lr-whitelabel country="109">'],evidence:"[]",requirements:[{zone:"text",kind:"lemma",term:"аренда",min:1,max:5,current:0}],history:[]};
+ const fake=mock({edits:[{id:"seo-text",html:next}],rationale:"Synthetic edit"},(args,options)=>{
+  const schema=JSON.parse(readFileSync(args[args.indexOf("--output-schema")+1],"utf8"));
+  assert.deepEqual(schema.required,["edits","rationale"]);
+  assert.equal(schema.properties.action,undefined);
+  const data=JSON.parse(options.input.split("ДАННЫЕ JSON:\n").at(-1));
+  assert.equal(data.currentHtml,undefined);
+  assert.equal(data.editableBlocks.length,12);
+  assert.equal(data.requirements.length,1);
+  assert.ok(!data.editableBlocks.some(b=>b.id==="catalog"));
+ });
+ const response=await codexProvider({executable,allowChatgptUsage:true},fake.run)(direct);
+ assert.equal(response.action,"revise");
+ assert.equal(response.html,source.replace(old,next));
 });

@@ -53,10 +53,10 @@ export const DIRECT_INSTRUCTIONS=[
  "При втором цикле исправляй слабые метрики и потерянные нормы по измеренному отчёту. Не меняй цифры, факты и технические элементы. Не публикуй ничего."
 ].join("\n");
 export function applyDirectEdits(request,output){
- check(output&&Object.keys(output).sort().join(",")==="edits,rationale"&&Array.isArray(output.edits)&&output.edits.length<=40&&typeof output.rationale==="string"&&output.rationale.trim()&&output.rationale.length<=10000,"Invalid direct editor response");
+ check(output&&Object.keys(output).sort().join(",")==="edits,rationale"&&Array.isArray(output.edits)&&output.edits.length<=40&&typeof output.rationale==="string"&&output.rationale.trim()&&output.rationale.length<=8000,"Invalid direct editor response");
  const original=request.currentHtml,blocks=discoverCommercialBlocks(original,{protectedFragments:request.protectedFragments}).blocks;
  const ranges=validateBlockManifest(original,blocks,request.protectedFragments),byId=new Map(output.edits.map(e=>[e?.id,e?.html]));
- check(byId.size===output.edits.length&&output.edits.every(e=>e&&Object.keys(e).sort().join(",")==="html,id"&&typeof e.id==="string"&&typeof e.html==="string"&&e.html.length<=200000),"Duplicate or malformed block edits");
+ check(byId.size===output.edits.length&&output.edits.every(e=>e&&Object.keys(e).sort().join(",")==="html,id"&&typeof e.id==="string"&&e.id.length<=100&&typeof e.html==="string"&&e.html.length<=200000),"Duplicate or malformed block edits");
  const rejected=[],applied=[];let cursor=0,html="";
  for(const id of byId.keys())if(!ranges.some(b=>b.id===id))rejected.push({id,reason:"Unknown block"});
  for(const b of ranges){
