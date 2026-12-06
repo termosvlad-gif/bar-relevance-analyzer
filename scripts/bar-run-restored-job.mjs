@@ -1,7 +1,7 @@
-import {readFile,writeFile,stat} from 'node:fs/promises';
+import {readFile,writeFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {createHash} from 'node:crypto';
-import {createStoredJob,getStoredJob,jobPath,exists} from './bar-managed-job-store.mjs';
+import {createStoredJob,getStoredJob,jobPath} from './bar-managed-job-store.mjs';
 import {executeStoredJob} from './bar-managed-job-worker.mjs';
 import {scaffoldCitySource} from './bar-restore-collection.mjs';
 import {isDeepStrictEqual as eq} from 'node:util';
