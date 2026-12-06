@@ -54,7 +54,7 @@ export function createJobGateway({root,token,upstreamPort=3002,launch}){
     if(req.method==="POST"&&action==="resume"){
      if(!["blocked","cancelled"].includes(job.status)||active.has(id)||starting.has(id)||await exists(join(dir,"worker.lock")))return json(res,409,{error:"Job cannot safely resume"});
      if(!await exists(join(dir,"pipeline","ready.json"))&&!(job.status==="cancelled"&&!await exists(join(dir,"pipeline"))))return json(res,409,{error:"No complete checkpoint; no automatic repeat"});
-     if(job.reason!=="AI_PROVIDER_NOT_CONFIGURED"&&job.status!=="cancelled"&&job.reason!=="classification-invocation-limit"&&job.reason!=="classification-editorial-review-required")return json(res,409,{error:"Unresolved checkpoint requires review"});
+     if(job.reason!=="AI_PROVIDER_NOT_CONFIGURED"&&job.status!=="cancelled"&&job.reason!=="classification-invocation-limit"&&job.reason!=="classification-editorial-review-required"&&job.reason!=="classification-editor-response-required")return json(res,409,{error:"Unresolved checkpoint requires review"});
      await rm(join(dir,"cancel-requested"),{force:true});await start(id);
      return json(res,202,{job:await getStoredJob(root,id)});
     }

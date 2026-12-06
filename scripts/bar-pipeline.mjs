@@ -165,7 +165,7 @@ export async function continuePipeline(root,provider,options={}){
       if(typeof options.classifier!=="function")return baseResult("classification-required",{accounting:ready.accounting});
       const classificationDir=join(root,"classification");
       const review=await classifyEditorial(classificationDir,input,baseline,spec.sourceHtml,options.classifier,{
-        batchSize:spec.editorial.batchSize??150,maxCalls:options.maxClassificationCalls??1,resume:await exists(classificationDir),bestEffort:options.bestEffort===true});
+        batchSize:spec.editorial.batchSize??150,maxCalls:options.maxClassificationCalls??1,resume:await exists(classificationDir),bestEffort:options.bestEffort===true,conservativeFallback:options.conservativeFallback===true});
       if(review.state!=="policy-compiled")return baseResult("classification-"+review.state,{classification:review,accounting:ready.accounting});
       const policy=await json(review.policyFile);
       const sessionDir=join(root,"session");

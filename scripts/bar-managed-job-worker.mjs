@@ -54,14 +54,14 @@ export async function executeStoredJob(dir,{env=process.env,prepare=preparePipel
   };
   const classifier=makeClassifier({...config,maxCalls:config.classification}),editor=makeEditor({...config,maxCalls:config.editor});
   await updateJob(dir,{stage:"execute-pipeline"});
-  const result=await proceed(pipeline,request=>reserve("editor",config.editor,()=>editor(request)),{classifier:request=>reserve("classification",config.classification,()=>classifier(request)),maxClassificationCalls:config.classification,bestEffort:true});
+  const result=await proceed(pipeline,request=>reserve("editor",config.editor,()=>editor(request)),{classifier:request=>reserve("classification",config.classification,()=>classifier(request)),maxClassificationCalls:config.classification,bestEffort:true,conservativeFallback:true});
   if(await cancelled())return await cancellation();
   const round=result.reportDirectory?.match(/(?:^|[\\/])(round-\d{2})$/u)?.[1]??null;
   const reportRound=round&&/^round-0[0-3]$/u.test(round)?round:null;
   const verification=reportRound?await readJson(join(pipeline,"session",reportRound,"verification.json")):null;
   const finalData={reportRound,metrics:verification?.metrics??null,compliance:verification?{...verification.compliance,rows:undefined}:null,quantitativeBlockers:result.quantitativeBlockers??null,deferredCount:result.deferredRequirements?.length??null};
   if(result.state==="completed"&&result.selectedIteration>0)return await finish("completed_candidate","review-required",{result:{...finalData,selectedIteration:result.selectedIteration,numericalTargetsMet:result.numericalTargetsMet,status:result.status},reason:"WORDPRESS_RENDER_AND_RELEASE_GATE_REQUIRED"});
-  return await finish("blocked","review-required",{reason:result.state==="completed"?(result.stopReason??"SOURCE_RETAINED"):result.state,result:{...finalData,status:result.status??null,selectedIteration:result.selectedIteration??0,numericalTargetsMet:result.numericalTargetsMet??false}});
+  return await finish("blocked","review-required",{reason:result.state==="completed"?(result.stopReason??"SOURCE_RETAINED"):result.state,result:{...finalData,diagnosticCode:result.diagnosticCode??null,status:result.status??null,selectedIteration:result.selectedIteration??0,numericalTargetsMet:result.numericalTargetsMet??false}});
  }catch(e){
   if(await cancelled())return await cancellation();
   await writeFile(join(dir,"diagnostic.txt"),String(e?.message??"Unexpected failure").slice(0,1000),{mode:0o600});

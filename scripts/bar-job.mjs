@@ -49,8 +49,10 @@ export async function runJob(root,provider){
         await save(join(dir,"request.json"),request);
         let response;
         try{response=await provider(structuredClone(request));validateChatResponse(request,response);}
-        catch{
-          return {state:"editor-response-required",taskId:request.taskId,requestId:request.requestId,round:request.round,requestFile:join(dir,"request.json"),responseFile:responsePath,publicationAuthorized:false};
+        catch(error){
+          const code=["CODEX_TIMEOUT","CODEX_PROCESS_FAILED","CODEX_OUTPUT_INVALID"].includes(error?.code)?error.code:"EDITOR_PROVIDER_OR_VALIDATION_FAILED";
+          await save(join(dir,"diagnostic.json"),{code,retryAuthorized:false});
+          return {state:"editor-response-required",taskId:request.taskId,requestId:request.requestId,round:request.round,requestFile:join(dir,"request.json"),responseFile:responsePath,diagnosticCode:code,publicationAuthorized:false};
         }
         await save(join(dir,"response.tmp.json"),response);
         await rename(join(dir,"response.tmp.json"),responsePath);

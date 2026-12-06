@@ -73,7 +73,15 @@ export function editorialCodexProvider(config,run){
   const call=codexStructuredProvider(config,run);
   return batch=>call(batch,classificationSchema,instruction);
 }
-export async function classifyEditorial(root,input,report,html,provider,{batchSize=150,maxCalls=1,resume=false,bestEffort=false}={}){
+// Conservative fallback never labels a missing AI response as an AI decision.
+// No exclusions, no factual approvals, all pending rows stay in the denominator.
+export function conservativeClassification(batch){
+  return {commercialMatrix:batch.commercialMatrix.map(x=>({id:x.id,state:"unverified",action:"Не получено решение ИИ; сохранить исходные условия и проверить отдельно.",evidenceRefs:[]})),
+    decisions:batch.semanticRows.map(x=>({id:x.id,decision:"defer",priority:x.keyMark==="Ключ"?"P1":"P2",reason:"Решение ИИ не получено; требование остаётся в исходном ТЗ, без разрешения добавлять неподтверждённые сведения.",block:"",target:0}))};
+}
+const diagnosticCode=e=>e?.code==="CODEX_TIMEOUT"?"CODEX_TIMEOUT":e?.code==="CODEX_PROCESS_FAILED"?"CODEX_PROCESS_FAILED":e?.code==="CODEX_OUTPUT_INVALID"?"CODEX_OUTPUT_INVALID":"CLASSIFICATION_PROVIDER_OR_VALIDATION_FAILED";
+export async function classifyEditorial(root,input,report,html,provider,{batchSize=150,maxCalls=1,resume=false,bestEffort=false,conservativeFallback=false}={}){
+  if(conservativeFallback&&!bestEffort)throw new Error("Conservative fallback is for best-effort candidates only");
   if(typeof provider!=="function"||!Number.isSafeInteger(maxCalls)||maxCalls<1||maxCalls>5)
     throw new Error("Explicit editor and invocation limit 1–5 required");
   const fresh=await prepareEditorialInput(report,html,input);
@@ -86,25 +94,47 @@ export async function classifyEditorial(root,input,report,html,provider,{batchSi
   await mkdir(lock);
   try{
     const responses=[];
-    let attempts=0;
-    const status=(state,extra={})=>({state,inputId:input.id,completedBatches:responses.length,totalBatches:batches.length,attempts,publicationAuthorized:false,...extra});
+    let attempts=0,fallbackActive=false;
+    const fallbackBatches=[];
+    const status=(state,extra={})=>({state,inputId:input.id,completedBatches:responses.length,totalBatches:batches.length,attempts,fallbackBatches:[...fallbackBatches],publicationAuthorized:false,...extra});
     for(const batch of batches){
       const dir=join(root,"batch-"+String(batch.index+1).padStart(3,"0"));
-      const responseFile=join(dir,"response.json"),requestFile=join(dir,"request.json");
-      if(await exists(dir)){
+      const responseFile=join(dir,"response.json"),requestFile=join(dir,"request.json"),fallbackFile=join(dir,"conservative-fallback.json"),diagnosticFile=join(dir,"diagnostic.json");
+      const existing=await exists(dir);
+      if(existing){
         if(!isDeepStrictEqual(await json(requestFile),JSON.parse(JSON.stringify(batch))))throw new Error("Batch request changed");
-        if(!await exists(responseFile))return status("editor-response-required",{requestFile,responseFile});
       }else{
-        if(attempts>=maxCalls)return status("invocation-limit");
+        if(!fallbackActive&&attempts>=maxCalls&&!conservativeFallback)return status("invocation-limit");
         await mkdir(dir);await save(requestFile,batch);
-        attempts++;
-        let response;
-        try{response=validateClassificationBatch(batch,await provider(structuredClone(batch)));}
-        catch{return status("editor-response-required",{requestFile,responseFile});}
-        await save(responseFile+".tmp",response);
-        await rename(responseFile+".tmp",responseFile);
+        if(!fallbackActive&&attempts<maxCalls){
+          attempts++;
+          try{
+            const response=validateClassificationBatch(batch,await provider(structuredClone(batch)));
+            await save(responseFile+".tmp",response);
+            await rename(responseFile+".tmp",responseFile);
+          }catch(error){
+            if(!await exists(diagnosticFile))await save(diagnosticFile,{code:diagnosticCode(error),retryAuthorized:false});
+            if(!conservativeFallback)return status("editor-response-required",{requestFile,responseFile,diagnosticFile});
+            fallbackActive=true;
+          }
+        }else fallbackActive=true;
       }
-      responses.push(validateClassificationBatch(batch,await json(responseFile)));
+      if(await exists(fallbackFile)){
+        if(!conservativeFallback||!isDeepStrictEqual(await json(fallbackFile),conservativeClassification(batch)))throw new Error("Conservative checkpoint changed or fallback not authorized");
+        fallbackActive=true;
+        fallbackBatches.push(batch.index+1);
+        responses.push(validateClassificationBatch(batch,await json(fallbackFile)));
+      }else if(await exists(responseFile)){
+        responses.push(validateClassificationBatch(batch,await json(responseFile)));
+      }else{
+        if(!conservativeFallback)return status("editor-response-required",{requestFile,responseFile,diagnosticFile});
+        fallbackActive=true;
+        if(!await exists(diagnosticFile))await save(diagnosticFile,{code:existing?"MISSING_PRIOR_RESPONSE":"CONSERVATIVE_CONTINUATION_NO_CALL",retryAuthorized:false});
+        const fallback=conservativeClassification(batch);
+        await save(fallbackFile,fallback);
+        fallbackBatches.push(batch.index+1);
+        responses.push(validateClassificationBatch(batch,fallback));
+      }
     }
     const review={format:"bar-editorial-review-v1",inputId:input.id,
       commercialMatrix:responses.flatMap(x=>x.commercialMatrix),decisions:responses.flatMap(x=>x.decisions)};

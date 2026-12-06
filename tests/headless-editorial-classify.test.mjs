@@ -74,3 +74,23 @@ test("interrupted classification never repeats model call and deferred rows bloc
     assert.equal(policy.bestEffort,true);assert.equal(policy.deferredRequirements.length,1);assert.equal(policy.exclusions.length,0);
   }finally{await rm(temp,{recursive:true,force:true});}
 });
+
+test("managed fallback continues missing response without repeating it or dropping any original requirement",async()=>{
+  const {report,input}=await fixture();
+  const temp=await mkdtemp(join(tmpdir(),"bar-fallback-")),root=join(temp,"job");
+  try{
+    const failed=await classifyEditorial(root,input,report,html,()=>{throw Object.assign(Error("synthetic timeout"),{code:"CODEX_TIMEOUT"});},{batchSize:25,maxCalls:1});
+    assert.equal(failed.state,"editor-response-required");
+    assert.equal(JSON.parse(await readFile(failed.diagnosticFile,"utf8")).code,"CODEX_TIMEOUT");
+    const resumed=await classifyEditorial(root,input,report,html,()=>assert.fail("must not make additional model calls"),{batchSize:25,maxCalls:5,resume:true,bestEffort:true,conservativeFallback:true});
+    assert.equal(resumed.state,"policy-compiled");
+    assert.equal(resumed.attempts,0);
+    assert.equal(resumed.fallbackBatches.length,resumed.totalBatches);
+    const policy=JSON.parse(await readFile(resumed.policyFile,"utf8"));
+    assert.equal(policy.exclusions.length,0);
+    assert.equal(policy.deferredRequirements.length,input.semanticRows.filter(x=>x.action!=="retain").length);
+    await assert.rejects(()=>readFile(failed.responseFile),/ENOENT/);
+    const again=await classifyEditorial(root,input,report,html,()=>assert.fail("no duplicate"),{batchSize:25,maxCalls:5,resume:true,bestEffort:true,conservativeFallback:true});
+    assert.equal(again.attempts,0);
+  }finally{await rm(temp,{recursive:true,force:true});}
+});
